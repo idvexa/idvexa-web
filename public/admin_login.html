@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>管理员登录 - IDVexa</title>
+    <meta name="description" content="IDVexa 后台登录" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="page-wrap">
+      <header class="hero">
+        <div class="brand">IDVexa</div>
+        <p class="sub">管理员登录</p>
+      </header>
+      <main class="form-card">
+        <form id="admin-login-form">
+          <label>
+            管理员凭证
+            <input id="password" type="password" required placeholder="请输入管理员登录密钥" />
+          </label>
+          <button type="submit" class="btn">登录</button>
+        </form>
+        <div id="msg"></div>
+      </main>
+    </div>
+    <script>
+      document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const password = document.getElementById("password").value.trim();
+        const msg = document.getElementById("msg");
+        const res = await fetch("/api/admin/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ password }),
+        }).then((r) => r.json().catch(() => null));
+
+        if (!res || !res.ok) {
+          msg.textContent = res?.error?.message || "登录失败";
+          return;
+        }
+        location.href = "/admin";
+      });
+    </script>
+  </body>
+</html>

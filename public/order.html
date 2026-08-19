@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>订单查询 - IDVexa</title>
+    <meta
+      name="description"
+      content="输入订单号与查询码，查看订单处理进度与时间线。"
+    />
+    <link rel="canonical" href="https://idvexa.xyz/order" />
+    <meta property="og:title" content="IDVexa 订单查询" />
+    <meta property="og:description" content="根据订单号与查询码查看订单进度。" />
+    <meta property="og:url" content="https://idvexa.xyz/order" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="page-wrap">
+      <header class="hero">
+        <div class="brand">IDVexa</div>
+        <p class="sub">订单查询</p>
+      </header>
+      <main>
+        <section class="form-card">
+          <label>
+            订单号
+            <input id="order-number" placeholder="IDV-20260818-0001" />
+          </label>
+          <label>
+            查询码
+            <input id="lookup-code" placeholder="8 位查询码" />
+          </label>
+          <button id="query-btn" class="btn" type="button">查询订单</button>
+          <div id="query-result"></div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const btn = document.getElementById('query-btn');
+      const out = document.getElementById('query-result');
+      const statusLabel = {
+        pending: '待处理',
+        in_review: '正在审核',
+        in_progress: '处理中',
+        waiting_customer: '等待客户操作',
+        needs_human: '需要人工',
+        completed: '已完成',
+        cancelled: '已取消',
+      };
+
+      btn.addEventListener('click', async () => {
+        const orderNumber = document.getElementById('order-number').value.trim();
+        const lookupCode = document.getElementById('lookup-code').value.trim();
+        if (!orderNumber || !lookupCode) {
+          out.innerHTML = '<p class="tip">请填写订单号与查询码。</p>';
+          return;
+        }
+
+        const response = await fetch(`/api/orders/lookup?order_number=${encodeURIComponent(orderNumber)}&lookup_code=${encodeURIComponent(lookupCode)}`)
+          .then((r) => r.json().catch(() => null));
+
+        if (!response || !response.ok) {
+          out.innerHTML = `<p class="tip">${response?.error?.message || '查询失败，请检查输入。'}</p>`;
+          return;
+        }
+
+        const data = response.data;
+        out.innerHTML = `
+          <div class="panel">
+            <h3>订单：${data.order_number}</h3>
+            <p>服务：${data.service_type}</p>
+            <p>创建时间：${new Date(data.created_at).toLocaleString()}</p>
+            <p>当前状态：<span class="status-tag">${statusLabel[data.status] || data.status}</span></p>
+            <p>进度说明：${data.current_step}</p>
+          </div>
+          <div class="panel">
+            <h4>更新时间线</h4>
+            <ul>${data.timeline.map((item) => `<li>${new Date(item.at).toLocaleString()} ${item.step}</li>`).join('')}</ul>
+          </div>
+        `;
+      });
+    </script>
+  </body>
+</html>

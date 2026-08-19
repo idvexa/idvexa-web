@@ -1,0 +1,20 @@
+# Node
+node_modules/
+.npm
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Cloudflare
+.wrangler/
+.dev.vars
+.env
+
+# DB/local
+*.db
+*.sqlite
+*.sqlite3
+
+# mac/windows
+.DS_Store
+Thumbs.db

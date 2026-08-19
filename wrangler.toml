@@ -1,0 +1,19 @@
+name = "idvexa-web"
+main = "src/index.ts"
+compatibility_date = "2026-08-18"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "idvexa-db"
+database_id = "<YOUR_D1_DATABASE_ID>"
+
+[vars]
+ENVIRONMENT = "preview"
+
+[triggers]
+crons = ["0 2 * * *"]

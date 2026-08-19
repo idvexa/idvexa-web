@@ -1,0 +1,29 @@
+{
+  "name": "idvexa-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "npm run typecheck",
+    "build": "npm run typecheck",
+    "test": "node ./tests/smoke.mjs",
+    "wrangler-types": "wrangler types",
+    "d1:migrate": "wrangler d1 migrations apply idvexa-db --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply idvexa-db --remote",
+    "cf:dev": "wrangler dev",
+    "smoke": "node ./tests/smoke.mjs"
+  },
+  "dependencies": {
+    "hono": "^4.4.8"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240821.0",
+    "@types/node": "^20.14.11",
+    "typescript": "^5.5.4",
+    "undici": "^6.19.8",
+    "wrangler": "^4.124.0"
+  }
+}

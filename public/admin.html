@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>管理后台 - IDVexa</title>
+    <meta name="description" content="IDVexa 订单管理后台" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="page-wrap">
+      <header class="hero">
+        <div class="brand">IDVexa</div>
+        <p class="sub">订单管理后台</p>
+        <div class="actions">
+          <a class="btn" href="/">返回首页</a>
+          <button class="btn secondary" id="logout-btn">退出</button>
+        </div>
+      </header>
+      <main>
+        <section id="summary" class="cards"></section>
+        <section class="panel">
+          <h3>订单列表</h3>
+          <div class="actions" style="margin-bottom: 8px;">
+            <input id="q" placeholder="搜索订单号" />
+            <select id="status">
+              <option value="">全部状态</option>
+              <option value="pending">待处理</option>
+              <option value="in_review">正在审核</option>
+              <option value="in_progress">处理中</option>
+              <option value="waiting_customer">等待客户操作</option>
+              <option value="needs_human">需要人工</option>
+              <option value="completed">已完成</option>
+              <option value="cancelled">已取消</option>
+            </select>
+            <select id="service">
+              <option value="">全部服务</option>
+              <option>海外账户注册协助</option>
+              <option>注册失败处理</option>
+              <option>App Store / 应用问题</option>
+              <option>地区设置问题</option>
+              <option>其他问题</option>
+              <option>问题诊断</option>
+            </select>
+            <button id="search-btn" class="btn">搜索</button>
+          </div>
+          <div id="order-list" class="table"></div>
+        </section>
+        <section class="panel">
+          <h3>订单详情</h3>
+          <div id="detail"></div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const statusMap = {
+        pending: "待处理",
+        in_review: "正在审核",
+        in_progress: "处理中",
+        waiting_customer: "等待客户操作",
+        needs_human: "需要人工",
+        completed: "已完成",
+        cancelled: "已取消",
+      };
+
+      async function api(url, options = {}) {
+        const r = await fetch(url, options).then((resp) => resp.json().catch(() => null));
+        if (!r) throw new Error("网络异常");
+        if (!r.ok) {
+          throw new Error(r.error?.message || "请求失败");
+        }
+        return r.data;
+      }
+
+      async function logout() {
+        await api("/api/admin/logout", { method: "POST" }).catch(() => null);
+        location.href = "/admin/login";
+      }
+      document.getElementById("logout-btn").addEventListener("click", logout);
+
+      async function loadSummary() {
+        const data = await api("/api/admin/dashboard");
+        const cards = [
+          ["今日新订单", data.today_new],
+          ["待处理订单", data.pending],
+          ["正在处理", data.in_progress],
+          ["等待客户", data.waiting_customer],
+          ["需要人工", data.needs_human],
+          ["今日完成", data.completed],
+          ["总订单", data.total],
+        ];
+        document.getElementById("summary").innerHTML = cards
+          .map(([label, value]) => `
+            <article class="card">
+              <h2>${label}</h2>
+              <p>${value}</p>
+            </article>`)
+          .join("");
+      }
+
+      function timelineList(items) {
+        if (!items || !items.length) return "<p>暂无记录</p>";
+        return `<ul>${items
+          .map((item) => `<li>${new Date(item.created_at).toLocaleString()} ${item.message}（${item.visibility}）</li>`)
+          .join("")}</ul>`;
+      }
+
+      async function renderDetail(id) {
+        const data = await api(`/api/admin/orders/${id}`);
+        const order = data.order;
+        const timeline = data.timeline;
+        document.getElementById("detail").innerHTML = `
+          <p><strong>订单号：</strong>${order.order_number}</p>
+          <p><strong>状态：</strong>${statusMap[order.status] || order.status}</p>
+          <p><strong>服务：</strong>${order.service_type}</p>
+          <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
+          <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
+          <p><strong>设备/地区：</strong>${order.device_type} / ${order.target_region}</p>
+          <p><strong>问题：</strong>${order.issue_type}</p>
+          <p><strong>报错：</strong>${order.error_message}</p>
+          <p><strong>描述：</strong>${order.description}</p>
+          <p><strong>联系方式：</strong>${order.contact_type} / ${order.contact_value}</p>
+
+          <h4>客户可见说明</h4>
+          <textarea id="customer_message" rows="3" placeholder="客户可见">${order.customer_message || ""}</textarea>
+          <h4>内部备注</h4>
+          <textarea id="internal_notes" rows="3" placeholder="内部使用">${order.internal_notes || ""}</textarea>
+
+          <label>状态
+            <select id="next-status">
+              <option value="pending">待处理</option>
+              <option value="in_review">正在审核</option>
+              <option value="in_progress">处理中</option>
+              <option value="waiting_customer">等待客户操作</option>
+              <option value="needs_human">需要人工</option>
+              <option value="completed">已完成</option>
+              <option value="cancelled">已取消</option>
+            </select>
+          </label>
+          <label>当前步骤
+            <input id="current_step" value="${order.current_step || ""}" />
+          </label>
+          <label>自动化状态
+            <input id="automation_status" value="${order.automation_status || ""}" />
+          </label>
+          <label>
+            <input id="needs_human" type="checkbox" ${order.needs_human ? "checked" : ""} /> 需要人工
+          </label>
+          <button id="save-btn" class="btn" type="button">保存</button>
+
+          <h4>事件日志</h4>
+          ${timelineList(timeline)}
+        `;
+        document.getElementById("next-status").value = order.status;
+
+        document.getElementById("save-btn").addEventListener("click", async () => {
+          const payload = {
+            status: document.getElementById("next-status").value,
+            customer_message: document.getElementById("customer_message").value,
+            internal_notes: document.getElementById("internal_notes").value,
+            current_step: document.getElementById("current_step").value,
+            automation_status: document.getElementById("automation_status").value,
+            needs_human: document.getElementById("needs_human").checked,
+          };
+          await api(`/api/admin/orders/${id}`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          await loadOrders();
+          await renderDetail(id);
+          alert("保存成功");
+        });
+      }
+
+      async function loadOrders() {
+        const params = new URLSearchParams({
+          q: document.getElementById("q").value.trim(),
+          status: document.getElementById("status").value,
+          service: document.getElementById("service").value,
+        });
+        const items = await api(`/api/admin/orders?${params}`);
+
+        if (!items.length) {
+          document.getElementById("order-list").innerHTML = "<p>暂无订单</p>";
+          return;
+        }
+
+        const rows = items
+          .map(
+            (item) => `
+            <div class="admin-row">
+              <div>
+                <strong>${item.order_number}</strong>
+                <span>${statusMap[item.status] || item.status}</span>
+              </div>
+              <div>${item.service_type}</div>
+              <div>${new Date(item.updated_at).toLocaleString()}</div>
+              <button class="btn" data-id="${item.id}">查看</button>
+            </div>`,
+          )
+          .join("");
+        document.getElementById("order-list").innerHTML = rows;
+        document.querySelectorAll("#order-list button[data-id]").forEach((btn) => {
+          btn.addEventListener("click", () => renderDetail(Number(btn.dataset.id)));
+        });
+      }
+
+      document.getElementById("search-btn").addEventListener("click", loadOrders);
+
+      async function init() {
+        try {
+          await api("/api/admin/me");
+        } catch (err) {
+          location.href = "/admin/login";
+          return;
+        }
+        await loadSummary();
+        await loadOrders();
+      }
+      init();
+    </script>
+  </body>
+</html>

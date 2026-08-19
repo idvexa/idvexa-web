@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IDVexa - 海外数字服务助手</title>
+    <meta
+      name="description"
+      content="IDVexa 海外数字服务助手，支持提交需求并自动生成订单，查询订单进度。"
+    />
+    <link rel="canonical" href="https://idvexa.xyz/" />
+    <meta property="og:title" content="IDVexa" />
+    <meta
+      property="og:description"
+      content="海外账户注册协助、App Store/应用问题、地区设置与维修问题排查。"
+    />
+    <meta property="og:url" content="https://idvexa.xyz/" />
+    <meta property="og:type" content="website" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="page-wrap">
+      <header class="hero">
+        <div class="brand">IDVexa</div>
+        <p class="sub">海外数字服务助手</p>
+        <h1>遇到账号注册、App Store、地区设置或海外应用问题？先描述问题，我们先帮你判断。</h1>
+        <p class="compliance-note">IDVexa 为独立第三方技术服务平台，与 Apple Inc. 无隶属、授权或官方合作关系。</p>
+      </header>
+
+      <main>
+        <section class="grid cards">
+          <article class="card">
+            <h2>海外账户注册协助</h2>
+            <p>梳理注册目标与准备事项，给出可执行的提交清单。</p>
+          </article>
+          <article class="card">
+            <h2>注册失败处理</h2>
+            <p>诊断常见失败原因，给出重试与安全确认建议。</p>
+          </article>
+          <article class="card">
+            <h2>App Store / 应用问题</h2>
+            <p>处理下载、更新、支付、应用安装等常见问题排查。</p>
+          </article>
+          <article class="card">
+            <h2>地区设置问题</h2>
+            <p>协助核验地区与商店设置，降低地域冲突概率。</p>
+          </article>
+          <article class="card">
+            <h2>其他问题</h2>
+            <p>不在常见分类内的海外数字问题，同样可快速提交核查。</p>
+          </article>
+          <article class="card">
+            <h2>问题诊断</h2>
+            <p>提交报错与场景，先拿初步建议，再决定是否交由人工处理。</p>
+          </article>
+        </section>
+
+        <section class="actions">
+          <a class="btn" href="#order-form">开始诊断</a>
+          <a class="btn secondary" href="/order">查询我的订单</a>
+        </section>
+
+        <section class="form-card" id="order-form">
+          <h3>提交需求</h3>
+          <p class="tip">请勿提交密码、验证码、恢复密钥等敏感信息。</p>
+          <form id="form">
+            <label>
+              服务类型
+              <select name="service_type" required>
+                <option>海外账户注册协助</option>
+                <option>注册失败处理</option>
+                <option>App Store / 应用问题</option>
+                <option>地区设置问题</option>
+                <option>其他问题</option>
+                <option>问题诊断</option>
+              </select>
+            </label>
+            <label>
+              使用设备
+              <input name="device_type" required placeholder="iPhone / iPad / 安卓手机 / 电脑" />
+            </label>
+            <label>
+              目标地区
+              <input name="target_region" required placeholder="美国 / 日本 / 欧盟" />
+            </label>
+            <label>
+              当前遇到的问题
+              <input name="issue_type" required placeholder="例如：App Store 登录失败" />
+            </label>
+            <label>
+              报错内容
+              <input name="error_message" required placeholder="请复制报错文字" />
+            </label>
+            <label>
+              问题详细描述
+              <textarea name="description" rows="4" required placeholder="建议写明操作步骤和出现时间。"></textarea>
+            </label>
+            <label>
+              联系方式类型
+              <select name="contact_type" required>
+                <option>微信</option>
+                <option>QQ</option>
+                <option>手机</option>
+                <option>其他</option>
+              </select>
+            </label>
+            <label>
+              联系方式
+              <input name="contact_value" required placeholder="请填写可联系到你的方式" />
+            </label>
+            <button type="submit" class="btn">提交需求</button>
+          </form>
+          <div id="diagnosis" class="tip" aria-live="polite"></div>
+          <div id="result" class="result-box"></div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const form = document.getElementById("form");
+      const diag = document.getElementById("diagnosis");
+      const result = document.getElementById("result");
+      const formData = (f) => Object.fromEntries(new FormData(f).entries());
+
+      form?.addEventListener("input", async () => {
+        const payload = formData(form);
+        const body = {
+          service_type: payload.service_type || "",
+          device_type: payload.device_type || "",
+          target_region: payload.target_region || "",
+          issue_type: payload.issue_type || "",
+          error_message: payload.error_message || "",
+        };
+        if (!body.device_type || !body.target_region || !body.issue_type || !body.error_message) {
+          diag.textContent = "";
+          return;
+        }
+        const response = await fetch("/api/diagnosis", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }).then((r) => r.json().catch(() => null));
+        if (response?.ok) {
+          diag.innerHTML = `
+            <strong>建议：</strong>
+            <p>${response.data.suggested_automation_step}</p>
+          `;
+          if (response.data.recommend_human) {
+            diag.innerHTML += "<p>该问题建议在客户确认后进行人工处理。</p>";
+          }
+        }
+      });
+
+      form?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const payload = formData(form);
+        const response = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            service_type: payload.service_type,
+            device_type: payload.device_type,
+            target_region: payload.target_region,
+            issue_type: payload.issue_type,
+            error_message: payload.error_message,
+            description: payload.description,
+            contact_type: payload.contact_type,
+            contact_value: payload.contact_value,
+          }),
+        });
+        const json = await response.json().catch(() => null);
+        if (!json) {
+          result.textContent = "网络异常，请稍后重试。";
+          return;
+        }
+        if (!json.ok) {
+          result.textContent = json.error?.message || "提交失败，请稍后重试。";
+          return;
+        }
+        result.innerHTML = `
+          <p><strong>提交成功</strong></p>
+          <p>订单号：${json.data.order_number}</p>
+          <p>查询码：${json.data.lookup_code}</p>
+          <p>请妥善保存，后续查询订单状态时使用。</p>
+          <p>当前状态：${json.data.status_text}</p>
+        `;
+      });
+    </script>
+  </body>
+</html>
