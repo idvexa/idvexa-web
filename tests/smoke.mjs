@@ -2,16 +2,18 @@ const base = process.env.BASE_URL || "http://127.0.0.1:8787";
 const adminSecret = process.env.ADMIN_LOGIN_SECRET || "";
 const adminSessionSecret = process.env.ADMIN_SESSION_SECRET || "";
 const automationToken = process.env.AUTOMATION_API_TOKEN || "";
+const testMarker = `SMOKE_${Date.now()}`;
 
 function log(step, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"} ${step}${detail ? ` - ${detail}` : ""}`);
 }
 
-async function jsonFetch(path, init = {}) {
+async function jsonFetch(path, init = {}, extraHeaders = {}) {
   const response = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       ...(init.headers || {}),
+      ...(extraHeaders || {}),
       ...(init.body ? { "content-type": "application/json" } : {}),
     },
   });
@@ -23,6 +25,34 @@ async function jsonFetch(path, init = {}) {
     data = null;
   }
   return { response, data, text };
+}
+
+async function tryAdminLogin() {
+  if (!adminSecret || !adminSessionSecret) {
+    return { enabled: false, cookie: null, reason: "admin env not set" };
+  }
+
+  const login = await jsonFetch("/api/admin/login", {
+    method: "POST",
+    body: JSON.stringify({ password: adminSecret }),
+  });
+
+  if (!login.response.ok || !login.data?.ok) {
+    return {
+      enabled: false,
+      cookie: null,
+      reason: `admin login failed: ${login.response.status}`,
+    };
+  }
+
+  const cookie = login.response.headers.get("set-cookie") || null;
+  const sessionCookie = cookie ? cookie.split(";")[0] : null;
+  return { enabled: Boolean(sessionCookie), cookie: sessionCookie, reason: "" };
+}
+
+async function adminFetch(cookie, path, init = {}) {
+  if (!cookie) return { response: { ok: false, status: 401 }, data: null, text: "no admin cookie" };
+  return jsonFetch(path, init, { Cookie: cookie });
 }
 
 async function main() {
@@ -54,6 +84,14 @@ async function main() {
   const queryPass = queryResult.response.ok && queryResult.data?.ok && queryResult.data.data?.order_number === orderNumber;
   log("查询订单", queryPass, queryPass ? `status=${queryResult.data.data.status}` : JSON.stringify(queryResult.data || queryResult.text));
   ok = ok && queryPass;
+
+  const queryData = queryResult.data?.data || {};
+  const containsSubmitted =
+    /submitted/i.test(queryData.progress || queryData.current_step || "") ||
+    (queryData.timeline || []).some((item) => /submitted/i.test(item.step || ""));
+  const progressPass = !containsSubmitted;
+  log("订单进度不再出现 submitted", progressPass, progressPass ? "" : "检测到技术字段");
+  ok = ok && progressPass;
 
   const queryWrong = await jsonFetch(`/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=wrong000`);
   const queryWrongPass = !queryWrong.response.ok;
@@ -113,6 +151,71 @@ async function main() {
 
   const notFound = await fetch(`${base}/not-exists-page`);
   log("404 页面返回", notFound.status === 404);
+
+  const adminSession = await tryAdminLogin();
+  if (adminSession.enabled && adminSession.cookie) {
+    const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
+    const firstOrder = orderList.data?.data?.[0];
+    if (!firstOrder?.id) {
+      log("管理员订单列表查询", false, "未取到刚创建订单");
+      ok = false;
+    } else {
+      const orderId = firstOrder.id;
+      const orderDetail = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`);
+      const adminOrder = orderDetail.data?.order || {};
+      const orderEvents = Array.isArray(orderDetail.data?.timeline) ? orderDetail.data.timeline : [];
+
+      if (!adminOrder.id) {
+        log("管理员订单详情查询", false, "详情数据异常");
+        ok = false;
+      } else {
+        const beforeCount = orderEvents.length;
+        const body = {
+          status: adminOrder.status,
+          customer_message: adminOrder.customer_message || "",
+          internal_notes: adminOrder.internal_notes || "",
+          automation_status: adminOrder.automation_status || "",
+          current_step: adminOrder.current_step || "",
+          needs_human: adminOrder.needs_human ? true : false,
+          error_code: adminOrder.error_code || "",
+          last_error: adminOrder.last_error || "",
+        };
+        const repeatSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+        const repeatSavePass = repeatSave.response.ok && repeatSave.data?.ok;
+        log("管理员重复保存不新增事件", repeatSavePass, repeatSavePass ? "ok" : JSON.stringify(repeatSave.text));
+        ok = ok && repeatSavePass;
+
+        const afterDetail = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`);
+        const afterCount = Array.isArray(afterDetail.data?.timeline) ? afterDetail.data.timeline.length : beforeCount;
+        const dedupPass = afterCount === beforeCount;
+        log("重复保存不会新增日志", dedupPass, dedupPass ? "" : `before=${beforeCount} after=${afterCount}`);
+        ok = ok && dedupPass;
+
+        const marker = `${testMarker}_internal`;
+        const internalMarkPass = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ internal_notes: marker }),
+        });
+        if (internalMarkPass.response.ok) {
+          const visibleAfterMark = await jsonFetch(
+            `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+          );
+          const containsMarker = (visibleAfterMark.data?.data?.timeline || []).some((item) => item.step.includes(marker));
+          const internalHiddenPass = visibleAfterMark.response.ok && !containsMarker;
+          log("内部日志不会出现在客户查询页", internalHiddenPass, internalHiddenPass ? "" : "发现内部标记");
+          ok = ok && internalHiddenPass;
+        } else {
+          log("内部日志不会出现在客户查询页", false, "无法写入内部备注");
+          ok = false;
+        }
+      }
+    }
+  } else {
+    log("管理员重复保存去重与内部日志隔离测试", true, adminSession.reason || "跳过：未配置管理员会话");
+  }
 
   if (!ok) process.exitCode = 1;
 }

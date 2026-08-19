@@ -206,6 +206,23 @@ li {
   margin-bottom: 8px;
 }
 
+details {
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fafcff;
+}
+
+details summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline {
+  margin: 0;
+  padding-left: 18px;
+}
+
 @media (max-width: 640px) {
   .admin-row {
     grid-template-columns: 1fr;

@@ -26,7 +26,7 @@
             <select id="status">
               <option value="">全部状态</option>
               <option value="pending">待处理</option>
-              <option value="in_review">正在审核</option>
+              <option value="in_review">审核中</option>
               <option value="in_progress">处理中</option>
               <option value="waiting_customer">等待客户操作</option>
               <option value="needs_human">需要人工</option>
@@ -56,13 +56,33 @@
     <script>
       const statusMap = {
         pending: "待处理",
-        in_review: "正在审核",
+        in_review: "审核中",
         in_progress: "处理中",
         waiting_customer: "等待客户操作",
         needs_human: "需要人工",
         completed: "已完成",
         cancelled: "已取消",
       };
+      const automationStatusMap = {
+        queued: "等待处理",
+        running: "自动处理中",
+        waiting_customer: "等待客户",
+        needs_human: "需要人工",
+        completed: "已完成",
+        failed: "执行失败",
+      };
+
+      function esc(value) {
+        return String(value ?? "")
+          .replace(/[&<>"']/g, (c) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]),
+          );
+      }
+
+      function renderTimelineItems(items) {
+        if (!items || !items.length) return "<p>暂无记录</p>";
+        return `<ul>${items.map((item) => `<li>${esc(new Date(item.at).toLocaleString())} ${esc(item.message)}</li>`).join("")}</ul>`;
+      }
 
       async function api(url, options = {}) {
         const r = await fetch(url, options).then((resp) => resp.json().catch(() => null));
@@ -99,28 +119,26 @@
           .join("");
       }
 
-      function timelineList(items) {
-        if (!items || !items.length) return "<p>暂无记录</p>";
-        return `<ul>${items
-          .map((item) => `<li>${new Date(item.created_at).toLocaleString()} ${item.message}（${item.visibility}）</li>`)
-          .join("")}</ul>`;
-      }
-
       async function renderDetail(id) {
         const data = await api(`/api/admin/orders/${id}`);
         const order = data.order;
         const timeline = data.timeline;
+        const customerLogs = timeline.filter((item) => item.visibility === "customer");
+        const internalLogs = timeline.filter((item) => item.visibility === "internal");
         document.getElementById("detail").innerHTML = `
           <p><strong>订单号：</strong>${order.order_number}</p>
           <p><strong>状态：</strong>${statusMap[order.status] || order.status}</p>
-          <p><strong>服务：</strong>${order.service_type}</p>
+          <p><strong>进度说明：</strong>${esc(order.progress || "暂无")}</p>
+          <p><strong>服务：</strong>${esc(order.service_type)}</p>
           <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
           <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
-          <p><strong>设备/地区：</strong>${order.device_type} / ${order.target_region}</p>
-          <p><strong>问题：</strong>${order.issue_type}</p>
-          <p><strong>报错：</strong>${order.error_message}</p>
-          <p><strong>描述：</strong>${order.description}</p>
-          <p><strong>联系方式：</strong>${order.contact_type} / ${order.contact_value}</p>
+          <p><strong>自动化状态：</strong>${automationStatusMap[order.automation_status] || order.automation_status || "未启动"}</p>
+          <p><strong>当前步骤：</strong>${esc(order.current_step_text || order.current_step || "-")}</p>
+          <p><strong>设备/地区：</strong>${esc(order.device_type)} / ${esc(order.target_region)}</p>
+          <p><strong>问题：</strong>${esc(order.issue_type)}</p>
+          <p><strong>报错：</strong>${esc(order.error_message)}</p>
+          <p><strong>描述：</strong>${esc(order.description)}</p>
+          <p><strong>联系方式：</strong>${esc(order.contact_type)} / ${esc(order.contact_value)}</p>
 
           <h4>客户可见说明</h4>
           <textarea id="customer_message" rows="3" placeholder="客户可见">${order.customer_message || ""}</textarea>
@@ -130,7 +148,7 @@
           <label>状态
             <select id="next-status">
               <option value="pending">待处理</option>
-              <option value="in_review">正在审核</option>
+              <option value="in_review">审核中</option>
               <option value="in_progress">处理中</option>
               <option value="waiting_customer">等待客户操作</option>
               <option value="needs_human">需要人工</option>
@@ -139,20 +157,32 @@
             </select>
           </label>
           <label>当前步骤
-            <input id="current_step" value="${order.current_step || ""}" />
+            <input id="current_step" value="${esc(order.current_step || "")}" />
           </label>
           <label>自动化状态
-            <input id="automation_status" value="${order.automation_status || ""}" />
+            <input id="automation_status" value="${esc(order.automation_status || "")}" />
           </label>
-          <label>
-            <input id="needs_human" type="checkbox" ${order.needs_human ? "checked" : ""} /> 需要人工
+          <label>需要人工处理
+            <select id="needs_human">
+              <option value="false" ${order.needs_human ? "" : "selected"}>否</option>
+              <option value="true" ${order.needs_human ? "selected" : ""}>是</option>
+            </select>
           </label>
           <button id="save-btn" class="btn" type="button">保存</button>
 
           <h4>事件日志</h4>
-          ${timelineList(timeline)}
+          <section>
+            <h5>客户可见日志</h5>
+            ${renderTimelineItems(customerLogs)}
+          </section>
+          <details>
+            <summary>仅管理员可见日志（${internalLogs.length}）</summary>
+            ${renderTimelineItems(internalLogs)}
+          </details>
         `;
         document.getElementById("next-status").value = order.status;
+        document.getElementById("automation_status").value = order.automation_status || "";
+        document.getElementById("current_step").value = order.current_step || "";
 
         document.getElementById("save-btn").addEventListener("click", async () => {
           const payload = {
@@ -161,7 +191,7 @@
             internal_notes: document.getElementById("internal_notes").value,
             current_step: document.getElementById("current_step").value,
             automation_status: document.getElementById("automation_status").value,
-            needs_human: document.getElementById("needs_human").checked,
+            needs_human: document.getElementById("needs_human").value === "true",
           };
           await api(`/api/admin/orders/${id}`, {
             method: "PATCH",

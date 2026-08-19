@@ -1,7 +1,8 @@
 import { randomCode } from "./crypto";
 import {
   ORDER_STATUSES,
-  statusLabel,
+  getOrderProgressLabel,
+  getStatusLabel,
   type AutomationJobRecord,
   type CreateOrderInput,
   type OrderEventRecord,
@@ -19,7 +20,20 @@ export interface ListAdminOrdersOptions {
 }
 
 function getStatusText(status: OrderStatus): string {
-  return statusLabel[status];
+  return getStatusLabel(status);
+}
+
+function normalizeText(value: string | null | undefined): string {
+  return (value ?? "").trim();
+}
+
+function normalizeNotes(value: string | null | undefined): string | null {
+  const normalized = normalizeText(value);
+  return normalized.length ? normalized : null;
+}
+
+function isSameValue(left: string | null | undefined, right: string | null | undefined) {
+  return normalizeText(left) === normalizeText(right);
 }
 
 export async function generateOrderNumber(db: D1Database, now = new Date()): Promise<string> {
@@ -80,9 +94,9 @@ export async function createOrder(
       lookupCodeHash,
       "pending",
       null,
-      "queued",
-      "submitted",
-      0,
+        "queued",
+        getStatusLabel("pending"),
+        0,
       null,
       null,
       null,
@@ -115,7 +129,7 @@ export async function createOrder(
     .prepare(
       "insert into automation_jobs(order_id,status,current_step,attempts,locked_at,locked_by,last_error,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)",
     )
-    .bind(id, "queued", "submitted", 0, null, null, null, now, now)
+    .bind(id, "queued", getStatusLabel("pending"), 0, null, null, null, now, now)
     .run();
 
   return { id, order_number: orderNumber, created_at: now };
@@ -237,80 +251,138 @@ export async function updateOrder(
   }
 
   const now = new Date().toISOString();
+  const status = input.status;
+  const customerInput = typeof input.customer_message === "string" ? normalizeNotes(input.customer_message) : undefined;
+  const internalInput = typeof input.internal_notes === "string" ? normalizeNotes(input.internal_notes) : undefined;
+  const automationInput =
+    typeof input.automation_status === "string" ? normalizeText(input.automation_status) : undefined;
+  const currentStepInput = typeof input.current_step === "string" ? normalizeNotes(input.current_step) : undefined;
+  const needsHumanInput = typeof input.needs_human === "boolean" ? (input.needs_human ? 1 : 0) : undefined;
+  const errorCodeInput =
+    input.error_code !== undefined ? (input.error_code === null ? null : normalizeNotes(input.error_code)) : undefined;
+  const lastErrorInput =
+    input.last_error !== undefined ? (input.last_error === null ? null : normalizeNotes(input.last_error)) : undefined;
+
+  const statusChanged = typeof status === "string" && status !== order.status;
+  const autoProgressMessage =
+    statusChanged && typeof customerInput === "undefined" && !order.customer_message ? getOrderProgressLabel(status) : undefined;
+
+  const finalCurrentStep =
+    currentStepInput ?? (statusChanged ? getStatusLabel(status as OrderStatus) : order.current_step);
+  const finalCustomerMessage = typeof customerInput !== "undefined" ? customerInput : autoProgressMessage;
+  const finalInternalNotes = internalInput;
+
+  const changed = {
+    status: statusChanged,
+    customer_message: typeof finalCustomerMessage !== "undefined" && !isSameValue(finalCustomerMessage, order.customer_message),
+    internal_notes: typeof finalInternalNotes !== "undefined" && !isSameValue(finalInternalNotes, order.internal_notes),
+    automation_status: typeof automationInput !== "undefined" && !isSameValue(automationInput, order.automation_status),
+    current_step: typeof currentStepInput !== "undefined" && !isSameValue(currentStepInput, order.current_step),
+    needs_human: typeof needsHumanInput !== "undefined" && needsHumanInput !== order.needs_human,
+    error_code: typeof errorCodeInput !== "undefined" && !isSameValue(errorCodeInput, order.error_code),
+    last_error: typeof lastErrorInput !== "undefined" && !isSameValue(lastErrorInput, order.last_error),
+  };
+
+  const nextStatus = status || order.status;
+  const currentStepByStatusChanged =
+    statusChanged && typeof currentStepInput === "undefined" && !isSameValue(finalCurrentStep, order.current_step);
+  const shouldAutoFillCustomerMessage = typeof autoProgressMessage !== "undefined" && !isSameValue(autoProgressMessage, order.customer_message);
+
+  if (
+    !changed.status &&
+    !changed.customer_message &&
+    !changed.internal_notes &&
+    !changed.automation_status &&
+    !changed.current_step &&
+    !changed.needs_human &&
+    !changed.error_code &&
+    !changed.last_error &&
+    !currentStepByStatusChanged &&
+    !shouldAutoFillCustomerMessage
+  ) {
+    return (await getOrderById(db, orderId)) as OrderRecord;
+  }
+
   const updates: string[] = ["updated_at = ?"];
   const args: unknown[] = [now];
-  const finalStatus = input.status || order.status;
 
-  if (typeof input.customer_message !== "undefined") {
-    updates.push("customer_message = ?");
-    args.push(input.customer_message);
-  }
-  if (typeof input.internal_notes !== "undefined") {
-    updates.push("internal_notes = ?");
-    args.push(input.internal_notes);
-  }
-  if (typeof input.automation_status !== "undefined") {
-    updates.push("automation_status = ?");
-    args.push(input.automation_status);
-  }
-  if (typeof input.current_step !== "undefined") {
-    updates.push("current_step = ?");
-    args.push(input.current_step);
-  }
-  if (typeof input.needs_human !== "undefined") {
-    updates.push("needs_human = ?");
-    args.push(input.needs_human ? 1 : 0);
-  }
-  if (typeof input.error_code !== "undefined") {
-    updates.push("error_code = ?");
-    args.push(input.error_code);
-  }
-  if (typeof input.last_error !== "undefined") {
-    updates.push("last_error = ?");
-    args.push(input.last_error);
-  }
-
-  if (input.status) {
+  if (typeof status === "string") {
     updates.push("status = ?");
-    args.push(input.status);
-    if (input.status !== order.status) {
-      updates.push(input.status === "completed" || input.status === "cancelled" ? "completed_at = ?" : "completed_at = ?");
-      args.push(input.status === "completed" || input.status === "cancelled" ? now : null);
+    args.push(status);
+  }
+  if (statusChanged) {
+    updates.push("completed_at = ?");
+    args.push(status === "completed" || status === "cancelled" ? now : null);
+  }
+  if (typeof finalCurrentStep !== "undefined") {
+    const applyCurrentStepUpdate =
+      typeof currentStepInput === "undefined" ? currentStepByStatusChanged : !isSameValue(currentStepInput, order.current_step);
+    if (applyCurrentStepUpdate) {
+      updates.push("current_step = ?");
+      args.push(finalCurrentStep);
     }
+  }
+  if (typeof finalCustomerMessage !== "undefined") {
+    updates.push("customer_message = ?");
+    args.push(finalCustomerMessage);
+  }
+  if (typeof finalInternalNotes !== "undefined") {
+    updates.push("internal_notes = ?");
+    args.push(finalInternalNotes);
+  }
+  if (typeof automationInput !== "undefined") {
+    updates.push("automation_status = ?");
+    args.push(automationInput);
+  }
+  if (typeof needsHumanInput !== "undefined") {
+    updates.push("needs_human = ?");
+    args.push(needsHumanInput);
+  }
+  if (typeof errorCodeInput !== "undefined") {
+    updates.push("error_code = ?");
+    args.push(errorCodeInput);
+  }
+  if (typeof lastErrorInput !== "undefined") {
+    updates.push("last_error = ?");
+    args.push(lastErrorInput);
   }
 
   args.push(orderId);
-  await db.prepare(`update orders set ${updates.join(", ")} where id = ?`).bind(...args).run();
+  if (updates.length > 1) {
+    await db.prepare(`update orders set ${updates.join(", ")} where id = ?`).bind(...args).run();
+  }
 
   const updated = (await getOrderById(db, orderId)) as OrderRecord;
   if (!updated) throw new Error("更新失败");
 
-  if (input.status && input.status !== order.status) {
-    await addStatusEvent(db, orderId, order.status, input.status, "", now);
+  if (statusChanged) {
+    await addStatusEvent(db, orderId, order.status, status, getOrderProgressLabel(status as OrderStatus), now);
   }
 
-  if (typeof input.customer_message === "string" && input.customer_message.trim()) {
-    await appendOrderEvent(db, {
-      order_id: orderId,
-      event_type: "customer_note",
-      old_status: finalStatus,
-      new_status: finalStatus,
-      message: input.customer_message,
-      visibility: "customer",
-      created_at: now,
-    });
+  if (changed.customer_message && typeof customerInput !== "undefined") {
+    if (customerInput) {
+      await appendOrderEvent(db, {
+        order_id: orderId,
+        event_type: "customer_note",
+        old_status: nextStatus,
+        new_status: nextStatus,
+        message: customerInput,
+        visibility: "customer",
+        created_at: now,
+      });
+    }
   }
 
-  if (typeof input.internal_notes === "string" && input.internal_notes.trim()) {
-    await appendOrderEvent(db, {
-      order_id: orderId,
-      event_type: "internal_note",
-      old_status: finalStatus,
-      new_status: finalStatus,
-      message: input.internal_notes,
-      visibility: "internal",
-      created_at: now,
-    });
+  if (changed.internal_notes && internalInput) {
+      await appendOrderEvent(db, {
+        order_id: orderId,
+        event_type: "internal_note",
+        old_status: nextStatus,
+        new_status: nextStatus,
+        message: internalInput,
+        visibility: "internal",
+        created_at: now,
+      });
   }
 
   return updated;

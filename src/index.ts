@@ -16,7 +16,14 @@ import {
   isValidOrderStatus,
 } from "./lib/storage";
 import { generateLookupHash, nowIso } from "./lib/crypto";
-import { statusLabel, SERVICE_TYPES, type CreateOrderInput, type OrderStatus } from "./types";
+import {
+  getAutomationStatusLabel,
+  getOrderProgressLabel,
+  getStatusLabel,
+  SERVICE_TYPES,
+  type CreateOrderInput,
+  type OrderStatus,
+} from "./types";
 
 interface Bindings {
   DB: D1Database;
@@ -57,7 +64,12 @@ function ok(c: any, data: unknown, init: ResponseInit = {}) {
 }
 
 function statusText(status: string) {
-  return statusLabel[status as OrderStatus] || "未知状态";
+  return getStatusLabel(status as OrderStatus) || "未知状态";
+}
+
+function progressTextFromOrder(order: { status: OrderStatus; customer_message: string | null }): string {
+  const custom = text(order.customer_message).trim();
+  return custom || getOrderProgressLabel(order.status);
 }
 
 function validateOrder(payload: Partial<CreateOrderInput>): string[] {
@@ -215,7 +227,7 @@ app.get("/api/orders/lookup", async (c) => {
     status_text: statusText(order.status),
     created_at: order.created_at,
     updated_at: order.updated_at,
-    current_step: order.current_step || "已提交",
+    progress: progressTextFromOrder(order),
     timeline: timeline.map((entry) => ({
       step: entry.message,
       at: entry.created_at,
@@ -308,7 +320,21 @@ app.get("/api/admin/orders/:id", async (c) => {
   if (!order) return fail(c, 404, "not_found", "订单不存在");
 
   const events = await getOrderTimeline(c.env.DB, id, "internal");
-  return ok(c, { order, timeline: events });
+  return ok(c, {
+    order: {
+      ...order,
+      status_text: statusText(order.status),
+      automation_status_text: getAutomationStatusLabel(order.automation_status || ""),
+      current_step_text: order.current_step || statusText(order.status),
+      needs_human_text: order.needs_human ? "是" : "否",
+      progress: progressTextFromOrder(order),
+    },
+    timeline: events.map((item) => ({
+      ...item,
+      visibility_text: item.visibility === "customer" ? "客户可见" : "内部可见",
+      at: item.created_at,
+    })),
+  });
 });
 
 app.patch("/api/admin/orders/:id", async (c) => {

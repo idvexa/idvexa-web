@@ -41,7 +41,7 @@
       const out = document.getElementById('query-result');
       const statusLabel = {
         pending: '待处理',
-        in_review: '正在审核',
+        in_review: '审核中',
         in_progress: '处理中',
         waiting_customer: '等待客户操作',
         needs_human: '需要人工',
@@ -71,8 +71,9 @@
             <h3>订单：${data.order_number}</h3>
             <p>服务：${data.service_type}</p>
             <p>创建时间：${new Date(data.created_at).toLocaleString()}</p>
+            <p>更新时间：${new Date(data.updated_at).toLocaleString()}</p>
             <p>当前状态：<span class="status-tag">${statusLabel[data.status] || data.status}</span></p>
-            <p>进度说明：${data.current_step}</p>
+            <p>进度说明：${data.progress || '暂无进度说明'}</p>
           </div>
           <div class="panel">
             <h4>更新时间线</h4>
