@@ -1,7 +1,14 @@
+packages:
+  - "."
+
 allowBuilds:
-  esbuild: set this to true or false
-  sharp: set this to true or false
-  workerd: set this to true or false
+  esbuild: true
+  workerd: true
+
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+
 minimumReleaseAgeExclude:
   - miniflare@5.20260815.0-alpha
   - wrangler@4.124.0
