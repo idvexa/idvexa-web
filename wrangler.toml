@@ -13,7 +13,7 @@ database_name = "idvexa-db"
 database_id = "067ba5f9-7ca3-4ee4-b8d1-468b1f38903c"
 
 [vars]
-ENVIRONMENT = "preview"
+ENVIRONMENT = "production"
 
 [triggers]
 crons = ["0 2 * * *"]
