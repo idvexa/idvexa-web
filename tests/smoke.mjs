@@ -155,15 +155,19 @@ async function main() {
   const adminSession = await tryAdminLogin();
   if (adminSession.enabled && adminSession.cookie) {
     const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
-    const firstOrder = orderList.data?.data?.[0];
+    const listData = Array.isArray(orderList.data?.data) ? orderList.data.data : (Array.isArray(orderList.data) ? orderList.data : []);
+    const firstOrder = listData?.[0];
     if (!firstOrder?.id) {
       log("管理员订单列表查询", false, "未取到刚创建订单");
       ok = false;
     } else {
       const orderId = firstOrder.id;
       const orderDetail = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`);
-      const adminOrder = orderDetail.data?.order || {};
-      const orderEvents = Array.isArray(orderDetail.data?.timeline) ? orderDetail.data.timeline : [];
+      const orderPayload = orderDetail.data || {};
+      const adminOrder = orderPayload.order || orderPayload.data?.order || {};
+      const orderEvents = Array.isArray(orderPayload.timeline)
+        ? orderPayload.timeline
+        : (Array.isArray(orderPayload.data?.timeline) ? orderPayload.data.timeline : []);
 
       if (!adminOrder.id) {
         log("管理员订单详情查询", false, "详情数据异常");
