@@ -13,6 +13,43 @@ IDVexa 是一版面向海外数字服务需求的 MVP。项目使用 Cloudflare 
 - 自动化接口：`/api/automation/jobs*`，支持 Bearer Token 保护。
 - 基础隐私页与服务条款。
 
+## Automation Core
+
+自动化执行中心只处理通用任务调度，不执行真实 Apple Account 注册，也不会绕过 CAPTCHA、短信验证码、2FA 或其他安全操作。默认 `AUTOMATION_DRY_RUN=true`，所有未来需要客户本人完成的安全步骤统一进入 `waiting_customer` 或 `needs_human`。
+
+### Job 生命周期
+
+任务状态为：`queued`（等待处理）、`claimed`（已领取）、`running`（自动处理中）、`waiting_customer`（等待客户操作）、`retry_wait`（等待重试）、`needs_human`（需要人工）、`completed`（已完成）、`failed`（执行失败）和 `cancelled`（已取消）。任务领取使用原子更新，并通过 `locked_by`、`lease_expires_at` 和 `heartbeat_at` 防止重复处理；租约到期后可以重新领取。
+
+### 执行器连接
+
+执行器只通过 `/api/automation/jobs/...` 调用接口，并使用 `Authorization: Bearer <AUTOMATION_API_TOKEN>`。接口包括 Claim、Heartbeat、Progress、Waiting Customer、Resume、Needs Human、Complete 和 Fail/Retry。自动化 Token 只配置在执行器环境，不会下发给管理员前端或客户页面。
+
+仓库内的轻量 client 位于 `automation-client/client.mjs`，从环境变量读取 `BASE_URL`、`AUTOMATION_API_TOKEN` 和可选的 `AUTOMATION_RUNNER_ID`：
+
+```bash
+npm run automation:mock -- success
+npm run automation:mock -- waiting-customer
+npm run automation:mock -- needs-human
+npm run automation:mock -- retry
+```
+
+Mock Executor 只能在 `AUTOMATION_DRY_RUN=true` 的本地或明确测试环境运行，不连接真实第三方注册流程。
+
+### 规则决策与重试
+
+当前 `RuleBasedDecisionProvider` 只使用统一错误码进行决策，不调用付费模型。临时网络或上游错误使用有限指数退避：30 秒、2 分钟、10 分钟；达到 `max_attempts` 后任务转为 `failed`，订单醒目标记需要人工。CAPTCHA、短信验证码、2FA、本人授权和不明确页面不会被自动绕过。
+
+### 本地测试
+
+```bash
+npm run d1:migrate
+npm run typecheck
+npm run build
+npm run smoke
+npm run test:automation
+```
+
 ## 技术栈
 
 - TypeScript
@@ -107,7 +144,7 @@ npm run lint
 ## 已知限制（本版）
 
 - 未接入支付，不涉及微信/支付宝；
-- 自动化仅提供任务接口，不执行真实平台操作。
+- 自动化执行中心仅提供 Dry Run 任务调度，不执行真实平台操作。
 - 查询码采用哈希存储，查询接口不会返回原始哈希。
 
 ## 下一步建议

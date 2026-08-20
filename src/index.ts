@@ -4,17 +4,28 @@ import { diagnosisProvider } from "./lib/diagnosis";
 import { createAdminSession, destroyAdminSession, isAdminLoggedIn, ADMIN_SESSION_COOKIE } from "./lib/auth";
 import {
   claimNextAutomationJob,
+  cancelAutomationJob,
+  completeAutomationJob,
   createLookupCode,
   createOrder,
   getDashboardCounts,
+  getAutomationJobById,
+  getAutomationJobByOrderId,
   getOrderById,
   getOrderByNumberAndLookup,
   getOrderTimeline,
+  heartbeatAutomationJob,
   listAdminOrders,
+  failAutomationJob,
+  requeueAutomationJob,
   reportAutomationProgress,
+  resumeAutomationJob,
+  transitionAutomationToNeedsHuman,
+  transitionAutomationToWaitingCustomer,
   updateOrder,
   isValidOrderStatus,
 } from "./lib/storage";
+import { AutomationStateError, decisionProvider, parseLeaseTtl } from "./lib/automation";
 import { generateLookupHash, nowIso } from "./lib/crypto";
 import {
   getAutomationStatusLabel,
@@ -33,6 +44,8 @@ interface Bindings {
   ADMIN_LOGIN_SECRET?: string;
   ADMIN_SESSION_SECRET?: string;
   AUTOMATION_API_TOKEN?: string;
+  AUTOMATION_DRY_RUN?: string;
+  AUTOMATION_LEASE_TTL_SECONDS?: string;
   LOOKUP_CODE_PEPPER?: string;
 }
 
@@ -150,8 +163,30 @@ function requireAutomationToken(c: any) {
   const expect = c.env.AUTOMATION_API_TOKEN;
   if (!expect) return fail(c, 500, "automation_not_configured", "AUTOMATION_API_TOKEN 未配置");
   if (!token.startsWith("Bearer ")) return fail(c, 401, "unauthorized", "缺少 Authorization: Bearer");
-  if (token.slice(7) !== expect) return fail(c, 403, "forbidden", "Token 无效");
+  if (!constantTimeEquals(token.slice(7), expect)) return fail(c, 403, "forbidden", "Token 无效");
   return null;
+}
+
+function constantTimeEquals(left: string, right: string): boolean {
+  const a = new TextEncoder().encode(left);
+  const b = new TextEncoder().encode(right);
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) diff |= (a[i] || 0) ^ (b[i] || 0);
+  return diff === 0;
+}
+
+function automationJobView(job: any) {
+  if (!job) return null;
+  return {
+    ...job,
+    status_text: getAutomationStatusLabel(job.status),
+  };
+}
+
+function automationErrorResponse(c: any, error: unknown) {
+  if (error instanceof AutomationStateError) return fail(c, error.status, error.code, error.message);
+  throw error;
 }
 
 app.get("/", (c) => renderAsset(c, "/index.html"));
@@ -196,8 +231,9 @@ app.post("/api/orders", async (c) => {
   const lookupCode = await createLookupCode();
   const lookupCodeHash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
   try {
-    const { order_number, created_at } = await createOrder(c.env.DB, body as CreateOrderInput, lookupCodeHash, nowIso());
+    const { id, order_number, created_at } = await createOrder(c.env.DB, body as CreateOrderInput, lookupCodeHash, nowIso());
     return ok(c, {
+      id,
       order_number,
       lookup_code: lookupCode,
       created_at,
@@ -279,6 +315,16 @@ app.get("/api/admin/dashboard", async (c) => {
     needs_human: counts.needs_human,
     completed: counts.completed,
     cancelled: counts.cancelled,
+    automation_queued: counts.automation_queued,
+    automation_claimed: counts.automation_claimed,
+    automation_running: counts.automation_running,
+    automation_waiting_customer: counts.automation_waiting_customer,
+    automation_retry_wait: counts.automation_retry_wait,
+    automation_needs_human: counts.automation_needs_human,
+    automation_completed: counts.automation_completed,
+    automation_failed: counts.automation_failed,
+    automation_lease_alerts: counts.automation_lease_alerts,
+    automation_waiting_customer_alerts: counts.automation_waiting_customer_alerts,
   });
 });
 
@@ -320,6 +366,7 @@ app.get("/api/admin/orders/:id", async (c) => {
   if (!order) return fail(c, 404, "not_found", "订单不存在");
 
   const events = await getOrderTimeline(c.env.DB, id, "internal");
+  const automationJob = await getAutomationJobByOrderId(c.env.DB, id);
   return ok(c, {
     order: {
       ...order,
@@ -329,6 +376,14 @@ app.get("/api/admin/orders/:id", async (c) => {
       needs_human_text: order.needs_human ? "是" : "否",
       progress: progressTextFromOrder(order),
     },
+    automation: automationJob
+      ? {
+          ...automationJobView(automationJob),
+          current_step_text: automationJob.current_step || "等待处理",
+          executor: automationJob.locked_by || "未领取",
+          needs_human: order.needs_human ? true : false,
+        }
+      : null,
     timeline: events.map((item) => ({
       ...item,
       visibility_text: item.visibility === "customer" ? "客户可见" : "内部可见",
@@ -379,13 +434,73 @@ app.patch("/api/admin/orders/:id", async (c) => {
   });
 });
 
+app.post("/api/admin/automation/jobs/:id/pause", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  try {
+    const result = await transitionAutomationToWaitingCustomer(c.env.DB, id, null, {
+      current_step: "管理员暂停处理",
+      customer_message: "订单暂时暂停处理，工作人员会继续跟进。",
+      internal_message: "管理员手动暂停自动化任务。",
+    }, true);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/admin/automation/jobs/:id/resume", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  try {
+    const result = await resumeAutomationJob(c.env.DB, id);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/admin/automation/jobs/:id/requeue", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  try {
+    const result = await requeueAutomationJob(c.env.DB, id);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/admin/automation/jobs/:id/needs-human", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  try {
+    const result = await transitionAutomationToNeedsHuman(c.env.DB, id, null, text(body.reason) || "管理员标记需要人工处理。", true);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/admin/automation/jobs/:id/cancel", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  try {
+    const result = await cancelAutomationJob(c.env.DB, id);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
 app.get("/api/automation/health", (c) => ok(c, { ok: true, service: "automation", timestamp: nowIso() }));
 
 app.get("/api/automation/jobs", async (c) => {
   const tokenErr = requireAutomationToken(c);
   if (tokenErr) return tokenErr;
   const rows = await c.env.DB.prepare("select * from automation_jobs order by updated_at desc limit 100").all();
-  return ok(c, rows.results || []);
+  return ok(c, (rows.results || []).map((job: any) => automationJobView(job)));
 });
 
 app.post("/api/automation/jobs/claim", async (c) => {
@@ -393,8 +508,141 @@ app.post("/api/automation/jobs/claim", async (c) => {
   if (tokenErr) return tokenErr;
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const runnerId = text(body.runner_id) || "worker";
-  const job = await claimNextAutomationJob(c.env.DB, runnerId);
-  return ok(c, job ? { job } : { job: null, message: "当前无待执行任务" });
+  const requestedLease = typeof body.lease_seconds === "number" ? String(body.lease_seconds) : c.env.AUTOMATION_LEASE_TTL_SECONDS;
+  const requestedOrderId = typeof body.order_id === "number" && Number.isInteger(body.order_id) ? body.order_id : undefined;
+  const job = await claimNextAutomationJob(c.env.DB, runnerId, parseLeaseTtl(requestedLease), new Date(), requestedOrderId);
+  return ok(c, {
+    job: automationJobView(job),
+    dry_run: c.env.AUTOMATION_DRY_RUN !== "false",
+    message: job ? undefined : "当前无待执行任务",
+  });
+});
+
+app.post("/api/automation/jobs/:id/heartbeat", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const runnerId = text(body.runner_id);
+  if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
+  try {
+    const job = await heartbeatAutomationJob(c.env.DB, id, runnerId, parseLeaseTtl(c.env.AUTOMATION_LEASE_TTL_SECONDS));
+    return ok(c, { job: automationJobView(job) });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/automation/jobs/:id/progress", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const runnerId = text(body.runner_id);
+  if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
+  try {
+    const result = await reportAutomationProgress(c.env.DB, id, runnerId, {
+      status: typeof body.status === "string" ? text(body.status) : undefined,
+      current_step: typeof body.current_step === "string" ? text(body.current_step) : undefined,
+      customer_message: typeof body.customer_message === "string" ? text(body.customer_message) : undefined,
+      internal_message: typeof body.internal_message === "string" ? text(body.internal_message) : undefined,
+      last_error: Object.prototype.hasOwnProperty.call(body, "last_error") ? text(body.last_error) : undefined,
+      error_code: Object.prototype.hasOwnProperty.call(body, "error_code") ? text(body.error_code) : undefined,
+    });
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/automation/jobs/:id/waiting-customer", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const runnerId = text(body.runner_id);
+  if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
+  try {
+    const result = await transitionAutomationToWaitingCustomer(c.env.DB, id, runnerId, {
+      current_step: typeof body.current_step === "string" ? text(body.current_step) : undefined,
+      customer_message: typeof body.customer_message === "string" ? text(body.customer_message) : undefined,
+      internal_message: typeof body.internal_message === "string" ? text(body.internal_message) : undefined,
+    });
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/automation/jobs/:id/resume", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  try {
+    const result = await resumeAutomationJob(c.env.DB, id);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/automation/jobs/:id/needs-human", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const runnerId = text(body.runner_id);
+  if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
+  try {
+    const result = await transitionAutomationToNeedsHuman(c.env.DB, id, runnerId, text(body.reason) || "自动化无法安全继续，需要人工处理。");
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/automation/jobs/:id/complete", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const runnerId = text(body.runner_id);
+  if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
+  try {
+    const result = await completeAutomationJob(c.env.DB, id, runnerId, typeof body.result_json === "string" ? text(body.result_json) : undefined);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/automation/jobs/:id/fail", async (c) => {
+  const tokenErr = requireAutomationToken(c);
+  if (tokenErr) return tokenErr;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const runnerId = text(body.runner_id);
+  if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
+  const errorCode = text(body.error_code) || "EXECUTOR_INTERNAL_ERROR";
+  const decision = decisionProvider.decide({ error_code: errorCode });
+  try {
+    const result = await failAutomationJob(c.env.DB, id, runnerId, {
+      action: decision.action === "retry" || decision.action === "waiting_customer" || decision.action === "needs_human" ? decision.action : "fail",
+      reason: text(body.reason) || decision.reason,
+      error_code: errorCode,
+      retry_delay_seconds: typeof body.retry_delay_seconds === "number" ? body.retry_delay_seconds : undefined,
+    });
+    return ok(c, { job: automationJobView(result.job), changed: result.changed, decision });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
 });
 
 app.patch("/api/automation/jobs/:id", async (c) => {
@@ -405,24 +653,25 @@ app.patch("/api/automation/jobs/:id", async (c) => {
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
 
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-  const payload: {
-    status?: string;
-    current_step?: string;
-    last_error?: string;
-    needs_human?: boolean;
-    attempts_increment?: number;
-    order_status?: OrderStatus;
-  } = {};
+  const payload: Record<string, unknown> = {};
 
   if (typeof body.status === "string") payload.status = text(body.status);
   if (typeof body.current_step === "string") payload.current_step = text(body.current_step);
   if (Object.prototype.hasOwnProperty.call(body, "last_error")) payload.last_error = body.last_error === null ? "" : text(body.last_error);
-  if (body.needs_human === true || body.needs_human === false) payload.needs_human = body.needs_human;
-  if (typeof body.attempts_increment === "number") payload.attempts_increment = body.attempts_increment;
-  if (typeof body.order_status === "string" && isValidOrderStatus(body.order_status)) payload.order_status = body.order_status;
-
-  await reportAutomationProgress(c.env.DB, id, payload);
-  return ok(c, { ok: true });
+  if (body.needs_human === true) {
+    const result = await transitionAutomationToNeedsHuman(c.env.DB, id, text(body.runner_id) || "worker", text(body.last_error) || "自动化需要人工处理。");
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  }
+  try {
+    const result = await reportAutomationProgress(c.env.DB, id, text(body.runner_id) || "worker", {
+      status: typeof payload.status === "string" ? text(payload.status) : undefined,
+      current_step: typeof payload.current_step === "string" ? text(payload.current_step) : undefined,
+      last_error: typeof payload.last_error === "string" ? text(payload.last_error) : undefined,
+    });
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
 });
 
 app.notFound((c) => renderAsset(c, "/404.html"));

@@ -14,6 +14,7 @@
         <p class="sub">订单管理后台</p>
         <div class="actions">
           <a class="btn" href="/">返回首页</a>
+          <button class="btn secondary" id="notify-btn" type="button">开启提醒</button>
           <button class="btn secondary" id="logout-btn">退出</button>
         </div>
       </header>
@@ -67,10 +68,14 @@
         queued: "等待处理",
         running: "自动处理中",
         waiting_customer: "等待客户",
+        retry_wait: "等待重试",
         needs_human: "需要人工",
         completed: "已完成",
         failed: "执行失败",
+        cancelled: "已取消",
       };
+
+      let lastNeedsHumanCount = 0;
 
       function esc(value) {
         return String(value ?? "")
@@ -108,6 +113,10 @@
           ["等待客户", data.waiting_customer],
           ["需要人工", data.needs_human],
           ["今日完成", data.completed],
+          ["自动化待处理", data.automation_queued],
+          ["自动处理中", data.automation_running],
+          ["等待重试", data.automation_retry_wait],
+          ["自动化失败", data.automation_failed],
           ["总订单", data.total],
         ];
         document.getElementById("summary").innerHTML = cards
@@ -117,12 +126,18 @@
               <p>${value}</p>
             </article>`)
           .join("");
+        const needsHumanCount = Number(data.automation_needs_human || data.needs_human || 0);
+        if (needsHumanCount > lastNeedsHumanCount && document.visibilityState === "visible" && "Notification" in window && Notification.permission === "granted") {
+          new Notification("IDVexa 有新的人工任务", { body: `当前有 ${needsHumanCount} 个任务需要人工处理。` });
+        }
+        lastNeedsHumanCount = needsHumanCount;
       }
 
       async function renderDetail(id) {
         const data = await api(`/api/admin/orders/${id}`);
         const order = data.order;
         const timeline = data.timeline;
+        const automation = data.automation;
         const customerLogs = timeline.filter((item) => item.visibility === "customer");
         const internalLogs = timeline.filter((item) => item.visibility === "internal");
         document.getElementById("detail").innerHTML = `
@@ -132,8 +147,26 @@
           <p><strong>服务：</strong>${esc(order.service_type)}</p>
           <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
           <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
-          <p><strong>自动化状态：</strong>${automationStatusMap[order.automation_status] || order.automation_status || "未启动"}</p>
-          <p><strong>当前步骤：</strong>${esc(order.current_step_text || order.current_step || "-")}</p>
+          <section class="panel">
+            <h4>自动化执行</h4>
+            ${automation ? `
+              <p><strong>自动化状态：</strong>${esc(automation.status_text)}</p>
+              <p><strong>当前步骤：</strong>${esc(automation.current_step_text || "-")}</p>
+              <p><strong>执行器：</strong>${esc(automation.executor || "未领取")}</p>
+              <p><strong>尝试次数：</strong>${esc(automation.attempts)} / ${esc(automation.max_attempts)}</p>
+              <p><strong>最近心跳：</strong>${esc(automation.heartbeat_at ? new Date(automation.heartbeat_at).toLocaleString() : "暂无")}</p>
+              <p><strong>下次重试：</strong>${esc(automation.next_run_at ? new Date(automation.next_run_at).toLocaleString() : "不适用")}</p>
+              <p><strong>最后错误：</strong>${esc(automation.last_error || "无")}</p>
+              <p><strong>需要人工处理：</strong>${automation.needs_human ? "是" : "否"}</p>
+              <div class="actions">
+                <button class="btn secondary" id="automation-pause" type="button">暂停自动化</button>
+                <button class="btn secondary" id="automation-resume" type="button">恢复</button>
+                <button class="btn secondary" id="automation-requeue" type="button">重新加入队列</button>
+                <button class="btn secondary" id="automation-human" type="button">标记人工处理</button>
+                <button class="btn secondary" id="automation-cancel" type="button">取消自动化</button>
+              </div>
+            ` : "<p>此服务暂不进入自动化队列。</p>"}
+          </section>
           <p><strong>设备/地区：</strong>${esc(order.device_type)} / ${esc(order.target_region)}</p>
           <p><strong>问题：</strong>${esc(order.issue_type)}</p>
           <p><strong>报错：</strong>${esc(order.error_message)}</p>
@@ -160,7 +193,18 @@
             <input id="current_step" value="${esc(order.current_step || "")}" />
           </label>
           <label>自动化状态
-            <input id="automation_status" value="${esc(order.automation_status || "")}" />
+            <select id="automation_status">
+              <option value="">未启动</option>
+              <option value="queued">等待处理</option>
+              <option value="claimed">已领取</option>
+              <option value="running">自动处理中</option>
+              <option value="waiting_customer">等待客户</option>
+              <option value="retry_wait">等待重试</option>
+              <option value="needs_human">需要人工</option>
+              <option value="completed">已完成</option>
+              <option value="failed">执行失败</option>
+              <option value="cancelled">已取消</option>
+            </select>
           </label>
           <label>需要人工处理
             <select id="needs_human">
@@ -183,6 +227,25 @@
         document.getElementById("next-status").value = order.status;
         document.getElementById("automation_status").value = order.automation_status || "";
         document.getElementById("current_step").value = order.current_step || "";
+
+        if (automation) {
+          const actionMap = {
+            "automation-pause": "/api/admin/automation/jobs/" + automation.id + "/pause",
+            "automation-resume": "/api/admin/automation/jobs/" + automation.id + "/resume",
+            "automation-requeue": "/api/admin/automation/jobs/" + automation.id + "/requeue",
+            "automation-human": "/api/admin/automation/jobs/" + automation.id + "/needs-human",
+            "automation-cancel": "/api/admin/automation/jobs/" + automation.id + "/cancel",
+          };
+          Object.entries(actionMap).forEach(([buttonId, endpoint]) => {
+            document.getElementById(buttonId).addEventListener("click", async () => {
+              if (!confirm("确认执行这个自动化操作吗？")) return;
+              await api(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
+              await loadSummary();
+              await loadOrders();
+              await renderDetail(id);
+            });
+          });
+        }
 
         document.getElementById("save-btn").addEventListener("click", async () => {
           const payload = {
@@ -238,6 +301,14 @@
       }
 
       document.getElementById("search-btn").addEventListener("click", loadOrders);
+      document.getElementById("notify-btn").addEventListener("click", async () => {
+        if (!("Notification" in window)) {
+          alert("当前浏览器不支持桌面提醒。");
+          return;
+        }
+        const permission = await Notification.requestPermission();
+        alert(permission === "granted" ? "提醒已开启。" : "未获得提醒权限。");
+      });
 
       async function init() {
         try {

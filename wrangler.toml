@@ -14,6 +14,8 @@ database_id = "067ba5f9-7ca3-4ee4-b8d1-468b1f38903c"
 
 [vars]
 ENVIRONMENT = "production"
+AUTOMATION_DRY_RUN = "true"
+AUTOMATION_LEASE_TTL_SECONDS = "90"
 
 [triggers]
 crons = ["0 2 * * *"]

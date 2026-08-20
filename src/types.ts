@@ -12,6 +12,41 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export type VisibilityType = "customer" | "internal";
 
+export const AUTOMATION_JOB_STATUSES = [
+  "queued",
+  "claimed",
+  "running",
+  "waiting_customer",
+  "retry_wait",
+  "needs_human",
+  "completed",
+  "failed",
+  "cancelled",
+] as const;
+
+export type AutomationJobStatus = (typeof AUTOMATION_JOB_STATUSES)[number];
+
+export const AUTOMATION_ERROR_CODES = [
+  "NETWORK_TEMPORARY",
+  "UPSTREAM_TEMPORARY",
+  "USER_ACTION_REQUIRED",
+  "CAPTCHA_REQUIRED",
+  "TWO_FACTOR_REQUIRED",
+  "UNEXPECTED_PAGE",
+  "INVALID_ORDER_DATA",
+  "EXECUTOR_INTERNAL_ERROR",
+  "MANUAL_REVIEW_REQUIRED",
+] as const;
+
+export type AutomationErrorCode = (typeof AUTOMATION_ERROR_CODES)[number];
+
+export const AUTOMATION_ELIGIBLE_SERVICE_TYPES = [
+  "注册失败处理",
+  "App Store / 应用问题",
+  "地区设置问题",
+  "问题诊断",
+] as const;
+
 export const statusLabel: Record<OrderStatus, string> = {
   pending: "待处理",
   in_review: "审核中",
@@ -24,11 +59,14 @@ export const statusLabel: Record<OrderStatus, string> = {
 
 export const automationStatusLabel: Record<string, string> = {
   queued: "等待处理",
+  claimed: "已领取",
   running: "自动处理中",
   waiting_customer: "等待客户",
+  retry_wait: "等待重试",
   needs_human: "需要人工",
   completed: "已完成",
   failed: "执行失败",
+  cancelled: "已取消",
 };
 
 export const orderProgressLabel: Record<OrderStatus, string> = {
@@ -51,6 +89,14 @@ export function getOrderProgressLabel(status: OrderStatus): string {
 
 export function getStatusLabel(status: OrderStatus): string {
   return statusLabel[status];
+}
+
+export function isValidAutomationJobStatus(status: string): status is AutomationJobStatus {
+  return AUTOMATION_JOB_STATUSES.includes(status as AutomationJobStatus);
+}
+
+export function isAutomationEligibleService(serviceType: string): boolean {
+  return AUTOMATION_ELIGIBLE_SERVICE_TYPES.includes(serviceType as (typeof AUTOMATION_ELIGIBLE_SERVICE_TYPES)[number]);
 }
 
 export const SERVICE_TYPES = [
@@ -101,6 +147,7 @@ export interface OrderRecord {
   payment_status: string | null;
   payment_provider: string | null;
   internal_notes: string | null;
+  automation_eligible: number;
 }
 
 export interface OrderEventRecord {
@@ -117,12 +164,19 @@ export interface OrderEventRecord {
 export interface AutomationJobRecord {
   id: number;
   order_id: number;
-  status: string;
+  status: AutomationJobStatus;
   current_step: string | null;
   attempts: number;
+  max_attempts: number;
   locked_at: string | null;
   locked_by: string | null;
+  lease_expires_at: string | null;
+  heartbeat_at: string | null;
+  next_run_at: string | null;
   last_error: string | null;
+  error_code: AutomationErrorCode | string | null;
+  result_json: string | null;
   created_at: string;
   updated_at: string;
+  completed_at: string | null;
 }

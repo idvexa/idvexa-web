@@ -1,10 +1,20 @@
 import { randomCode } from "./crypto";
 import {
+  getRetryDelaySeconds,
+  AutomationStateError,
+  DEFAULT_LEASE_TTL_SECONDS,
+} from "./automation";
+import {
+  AUTOMATION_JOB_STATUSES,
   ORDER_STATUSES,
   getOrderProgressLabel,
   getStatusLabel,
+  isAutomationEligibleService,
+  isValidAutomationJobStatus,
   type AutomationJobRecord,
+  type AutomationJobStatus,
   type CreateOrderInput,
+  type AutomationErrorCode,
   type OrderEventRecord,
   type OrderRecord,
   type OrderStatus,
@@ -71,6 +81,7 @@ export async function createOrder(
   now = new Date().toISOString(),
 ): Promise<{ id: number; order_number: string; created_at: string }> {
   const orderNumber = await generateOrderNumber(db, new Date(now));
+  const automationEligible = isAutomationEligibleService(payload.service_type);
 
   const orderResult = await db
     .prepare(
@@ -78,8 +89,8 @@ export async function createOrder(
         order_number,service_type,device_type,target_region,issue_type,error_message,description,
         contact_type,contact_value,lookup_code_hash,status,customer_message,automation_status,current_step,
         needs_human,error_code,last_error,amount,payment_status,payment_provider,created_at,updated_at,
-        completed_at,internal_notes
-      ) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        completed_at,internal_notes,automation_eligible
+      ) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .bind(
       orderNumber,
@@ -94,7 +105,7 @@ export async function createOrder(
       lookupCodeHash,
       "pending",
       null,
-        "queued",
+        automationEligible ? "queued" : null,
         getStatusLabel("pending"),
         0,
       null,
@@ -106,6 +117,7 @@ export async function createOrder(
       now,
       null,
       null,
+      automationEligible ? 1 : 0,
     )
     .run();
 
@@ -125,12 +137,14 @@ export async function createOrder(
     .bind(id, "created", null, "pending", "客户提交订单，等待受理。", "customer", now)
     .run();
 
-  await db
-    .prepare(
-      "insert into automation_jobs(order_id,status,current_step,attempts,locked_at,locked_by,last_error,created_at,updated_at) values(?,?,?,?,?,?,?,?,?)",
-    )
-    .bind(id, "queued", getStatusLabel("pending"), 0, null, null, null, now, now)
-    .run();
+  if (automationEligible) {
+    await db
+      .prepare(
+        "insert into automation_jobs(order_id,status,current_step,attempts,max_attempts,locked_at,locked_by,last_error,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?)",
+      )
+      .bind(id, "queued", getStatusLabel("pending"), 0, 3, null, null, null, now, now)
+      .run();
+  }
 
   return { id, order_number: orderNumber, created_at: now };
 }
@@ -183,6 +197,17 @@ export async function appendOrderEvent(
     created_at: string;
   },
 ): Promise<void> {
+  const duplicate = await db
+    .prepare(
+      `select id from order_events
+       where order_id = ? and event_type = ? and ifnull(old_status, '') = ifnull(?, '')
+         and ifnull(new_status, '') = ifnull(?, '') and message = ? and visibility = ?
+       order by id desc limit 1`,
+    )
+    .bind(input.order_id, input.event_type, input.old_status, input.new_status, input.message, input.visibility)
+    .first<{ id: number }>();
+  if (duplicate) return;
+
   await db
     .prepare(
       "insert into order_events(order_id,event_type,old_status,new_status,message,visibility,created_at) values(?,?,?,?,?,?,?)",
@@ -252,10 +277,16 @@ export async function updateOrder(
 
   const now = new Date().toISOString();
   const status = input.status;
+  const statusChanged = typeof status === "string" && status !== order.status;
   const customerInput = typeof input.customer_message === "string" ? normalizeNotes(input.customer_message) : undefined;
   const internalInput = typeof input.internal_notes === "string" ? normalizeNotes(input.internal_notes) : undefined;
-  const automationInput =
+  const requestedAutomationInput =
     typeof input.automation_status === "string" ? normalizeText(input.automation_status) : undefined;
+  const automationInput =
+    requestedAutomationInput ||
+    (statusChanged && status === "completed" ? "completed" : undefined) ||
+    (statusChanged && status === "cancelled" ? "cancelled" : undefined) ||
+    (statusChanged && status === "needs_human" ? "needs_human" : undefined);
   const currentStepInput = typeof input.current_step === "string" ? normalizeNotes(input.current_step) : undefined;
   const needsHumanInput = typeof input.needs_human === "boolean" ? (input.needs_human ? 1 : 0) : undefined;
   const errorCodeInput =
@@ -263,7 +294,6 @@ export async function updateOrder(
   const lastErrorInput =
     input.last_error !== undefined ? (input.last_error === null ? null : normalizeNotes(input.last_error)) : undefined;
 
-  const statusChanged = typeof status === "string" && status !== order.status;
   const autoProgressMessage =
     statusChanged && typeof customerInput === "undefined" && !order.customer_message ? getOrderProgressLabel(status) : undefined;
 
@@ -416,6 +446,26 @@ export async function listAdminOrders(db: D1Database, options: ListAdminOrdersOp
   return (rows.results || []) as OrderRecord[];
 }
 
+type AutomationJobWithOrder = AutomationJobRecord & {
+  order_number: string;
+  service_type: string;
+  device_type: string;
+  target_region: string;
+  order_status: OrderStatus;
+  order_needs_human: number;
+};
+
+const automationJobWithOrderSql = `
+  select j.*, o.order_number, o.service_type, o.device_type, o.target_region,
+         o.status as order_status, o.needs_human as order_needs_human
+  from automation_jobs j
+  join orders o on o.id = j.order_id
+`;
+
+function resultChanges(result: D1Result<unknown>): number {
+  return Number(result.meta?.changes || 0);
+}
+
 export async function getDashboardCounts(db: D1Database): Promise<Record<string, number>> {
   const result: Record<string, number> = {};
   const total = await db.prepare("select count(*) as c from orders").first<{ c: number }>();
@@ -434,118 +484,586 @@ export async function getDashboardCounts(db: D1Database): Promise<Record<string,
     const row = await db.prepare("select count(*) as c from orders where status = ?").bind(status).first<{ c: number }>();
     result[status] = Number(row?.c || 0);
   }
+
+  const jobs = await db
+    .prepare("select status, count(*) as c from automation_jobs group by status")
+    .all<{ status: string; c: number }>();
+  for (const status of AUTOMATION_JOB_STATUSES) result[`automation_${status}`] = 0;
+  for (const row of jobs.results || []) {
+    if (isValidAutomationJobStatus(row.status)) result[`automation_${row.status}`] = Number(row.c || 0);
+  }
+
+  const leaseAlert = await db
+    .prepare("select count(*) as c from automation_jobs where status in ('claimed','running') and lease_expires_at is not null and lease_expires_at <= ?")
+    .bind(now.toISOString())
+    .first<{ c: number }>();
+  const waitingAlert = await db
+    .prepare("select count(*) as c from automation_jobs where status = 'waiting_customer' and updated_at <= ?")
+    .bind(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString())
+    .first<{ c: number }>();
+  result.automation_lease_alerts = Number(leaseAlert?.c || 0);
+  result.automation_waiting_customer_alerts = Number(waitingAlert?.c || 0);
   return result;
+}
+
+export async function getAutomationJobById(db: D1Database, jobId: number): Promise<AutomationJobRecord | null> {
+  return (await db.prepare("select * from automation_jobs where id = ?").bind(jobId).first<AutomationJobRecord>()) as
+    | AutomationJobRecord
+    | null;
+}
+
+export async function getAutomationJobByOrderId(db: D1Database, orderId: number): Promise<AutomationJobRecord | null> {
+  return (await db.prepare("select * from automation_jobs where order_id = ?").bind(orderId).first<AutomationJobRecord>()) as
+    | AutomationJobRecord
+    | null;
+}
+
+async function getAutomationJobWithOrder(db: D1Database, jobId: number): Promise<AutomationJobWithOrder | null> {
+  return (await db
+    .prepare(`${automationJobWithOrderSql} where j.id = ?`)
+    .bind(jobId)
+    .first<AutomationJobWithOrder>()) as AutomationJobWithOrder | null;
+}
+
+async function getOwnedAutomationJob(db: D1Database, jobId: number, runnerId: string, now: string): Promise<AutomationJobRecord | null> {
+  return (await db
+    .prepare(
+      "select * from automation_jobs where id = ? and locked_by = ? and status in ('claimed','running') and lease_expires_at > ?",
+    )
+    .bind(jobId, runnerId, now)
+    .first<AutomationJobRecord>()) as AutomationJobRecord | null;
+}
+
+function requireJob(job: AutomationJobRecord | null): AutomationJobRecord {
+  if (!job) throw new AutomationStateError("job_not_found", 404, "自动化任务不存在");
+  return job;
+}
+
+function requireLease(job: AutomationJobRecord | null): AutomationJobRecord {
+  if (!job) throw new AutomationStateError("job_lease_required", 409, "任务租约无效或已过期");
+  return job;
+}
+
+async function recoverExpiredJobsAtMaxAttempts(db: D1Database, now: string): Promise<void> {
+  const rows = await db
+    .prepare(
+      "select id, order_id from automation_jobs where status in ('claimed','running') and lease_expires_at is not null and lease_expires_at <= ? and attempts >= coalesce(max_attempts, 3)",
+    )
+    .bind(now)
+    .all<{ id: number; order_id: number }>();
+
+  for (const row of rows.results || []) {
+    const result = await db
+      .prepare(
+        "update automation_jobs set status='failed', last_error=?, error_code=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status in ('claimed','running') and lease_expires_at <= ? and attempts >= coalesce(max_attempts,3)",
+      )
+      .bind("执行器租约超时，已达到最大尝试次数。", "EXECUTOR_INTERNAL_ERROR", now, row.id, now)
+      .run();
+    if (!resultChanges(result)) continue;
+
+    await updateOrder(db, row.order_id, {
+      status: "needs_human",
+      automation_status: "failed",
+      needs_human: true,
+      customer_message: "自动处理未完成，需要人工跟进。",
+      internal_notes: "执行器租约超时且达到最大尝试次数。",
+      error_code: "EXECUTOR_INTERNAL_ERROR",
+      last_error: "执行器租约超时，已达到最大尝试次数。",
+    });
+    await appendOrderEvent(db, {
+      order_id: row.order_id,
+      event_type: "job_failed",
+      old_status: "needs_human",
+      new_status: "needs_human",
+      message: "自动化任务失败：执行器租约超时且达到最大尝试次数。",
+      visibility: "internal",
+      created_at: now,
+    });
+  }
 }
 
 export async function claimNextAutomationJob(
   db: D1Database,
   runnerId: string,
-): Promise<(AutomationJobRecord & { order_number: string }) | null> {
-  const candidate = await db
-    .prepare(
-      `
-      select j.*, o.order_number
-      from automation_jobs j
-      join orders o on o.id = j.order_id
-      where j.status = 'queued'
-      order by j.created_at asc
-      limit 1
-      `,
-    )
-    .first<(AutomationJobRecord & { order_number: string })>();
-  if (!candidate) return null;
+  leaseTtlSeconds = DEFAULT_LEASE_TTL_SECONDS,
+  at = new Date(),
+  orderId?: number,
+): Promise<(AutomationJobRecord & { order_number: string; service_type: string; device_type: string; target_region: string }) | null> {
+  const now = at.toISOString();
+  const expires = new Date(at.getTime() + leaseTtlSeconds * 1000).toISOString();
+  await recoverExpiredJobsAtMaxAttempts(db, now);
 
-  const now = new Date().toISOString();
   const claimResult = await db
-    .prepare("update automation_jobs set status='running', locked_by=?, locked_at=?, updated_at=? where id = ? and status='queued'")
-    .bind(runnerId, now, now, candidate.id)
-    .run();
-  if (!claimResult.success) return null;
-
-  return (await db
     .prepare(
-      `
-      select j.*, o.order_number
-      from automation_jobs j
-      join orders o on o.id = j.order_id
-      where j.id = ?
-      `,
+      `update automation_jobs
+       set status='claimed', locked_by=?, locked_at=?, lease_expires_at=?, heartbeat_at=?, attempts=attempts+1, updated_at=?, next_run_at=null
+       where id = (
+         select j.id from automation_jobs j
+         where j.attempts < coalesce(j.max_attempts, 3)
+           and (
+             j.status = 'queued'
+             or (j.status = 'retry_wait' and (j.next_run_at is null or j.next_run_at <= ?))
+             or (j.status in ('claimed','running') and j.lease_expires_at is not null and j.lease_expires_at <= ?)
+           )
+           and (? is null or j.order_id = ?)
+         order by j.created_at asc
+         limit 1
+       )`,
     )
-    .bind(candidate.id)
-    .first<(AutomationJobRecord & { order_number: string })>()) as (AutomationJobRecord & { order_number: string }) | null;
+    .bind(runnerId, now, expires, now, now, now, now, orderId ?? null, orderId ?? null)
+    .run();
+  if (resultChanges(claimResult) !== 1) return null;
+
+  const claimed = await db
+    .prepare(`${automationJobWithOrderSql} where j.locked_by = ? and j.status = 'claimed' and j.locked_at = ?`)
+    .bind(runnerId, now)
+    .first<AutomationJobWithOrder>();
+  if (!claimed) return null;
+
+  await updateOrder(db, claimed.order_id, {
+    automation_status: "claimed",
+    current_step: claimed.current_step || "任务已领取",
+    customer_message: "订单已进入自动处理队列。",
+  });
+  await appendOrderEvent(db, {
+    order_id: claimed.order_id,
+    event_type: "job_claimed",
+    old_status: claimed.order_status,
+    new_status: claimed.order_status,
+    message: `自动化任务已由执行器 ${runnerId} 领取。`,
+    visibility: "internal",
+    created_at: now,
+  });
+
+  return {
+    id: claimed.id,
+    order_id: claimed.order_id,
+    order_number: claimed.order_number,
+    service_type: claimed.service_type,
+    device_type: claimed.device_type,
+    target_region: claimed.target_region,
+    status: claimed.status,
+    current_step: claimed.current_step,
+    attempts: claimed.attempts,
+    max_attempts: claimed.max_attempts,
+    locked_at: claimed.locked_at,
+    locked_by: claimed.locked_by,
+    lease_expires_at: claimed.lease_expires_at,
+    heartbeat_at: claimed.heartbeat_at,
+    next_run_at: claimed.next_run_at,
+    last_error: claimed.last_error,
+    error_code: claimed.error_code,
+    result_json: claimed.result_json,
+    created_at: claimed.created_at,
+    updated_at: claimed.updated_at,
+    completed_at: claimed.completed_at,
+  };
+}
+
+export async function heartbeatAutomationJob(
+  db: D1Database,
+  jobId: number,
+  runnerId: string,
+  leaseTtlSeconds = DEFAULT_LEASE_TTL_SECONDS,
+  at = new Date(),
+): Promise<AutomationJobRecord> {
+  requireJob(await getAutomationJobById(db, jobId));
+  const now = at.toISOString();
+  const expires = new Date(at.getTime() + leaseTtlSeconds * 1000).toISOString();
+  const result = await db
+    .prepare(
+      "update automation_jobs set lease_expires_at=?, heartbeat_at=?, updated_at=? where id=? and locked_by=? and status in ('claimed','running') and lease_expires_at > ?",
+    )
+    .bind(expires, now, now, jobId, runnerId, now)
+    .run();
+  if (resultChanges(result) !== 1) {
+    requireLease(null);
+  }
+  return requireJob(await getAutomationJobById(db, jobId));
 }
 
 export async function reportAutomationProgress(
   db: D1Database,
   jobId: number,
+  runnerId: string,
   payload: {
     status?: string;
     current_step?: string;
-    last_error?: string;
-    needs_human?: boolean;
-    attempts_increment?: number;
-    order_status?: OrderStatus;
+    customer_message?: string;
+    internal_message?: string;
+    last_error?: string | null;
+    error_code?: AutomationErrorCode | string | null;
   },
-): Promise<void> {
-  const job = await db
-    .prepare("select id, order_id, status, attempts, current_step from automation_jobs where id = ?")
-    .bind(jobId)
-    .first<{
-      id: number;
-      order_id: number;
-      status: string;
-      attempts: number;
-      current_step: string | null;
-    }>();
-  if (!job) {
-    throw new Error("任务不存在");
+): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "completed") return { job: current, changed: false };
+  const owned = requireLease(await getOwnedAutomationJob(db, jobId, runnerId, new Date().toISOString()));
+  const nextStatus = payload.status ? payload.status : owned.status === "claimed" ? "running" : owned.status;
+  if (!isValidAutomationJobStatus(nextStatus) || !["claimed", "running"].includes(nextStatus)) {
+    throw new AutomationStateError("invalid_transition", 409, "当前状态不允许上报该进度");
   }
+
+  const currentStep = payload.current_step !== undefined ? normalizeNotes(payload.current_step) : owned.current_step;
+  const lastError = payload.last_error !== undefined ? normalizeNotes(payload.last_error) : owned.last_error;
+  const errorCode = payload.error_code !== undefined ? normalizeNotes(payload.error_code) : owned.error_code;
+  const linkedOrder = await getOrderById(db, owned.order_id);
+  if (!linkedOrder) throw new AutomationStateError("order_not_found", 404, "订单不存在");
+  const nextOrderStatus = linkedOrder.status === "pending" || linkedOrder.status === "in_review" ? "in_progress" : linkedOrder.status;
+  const jobFieldsChanged =
+    owned.status !== nextStatus ||
+    !isSameValue(owned.current_step, currentStep) ||
+    !isSameValue(owned.last_error, lastError) ||
+    !isSameValue(owned.error_code, errorCode);
+  const customerMessageChanged =
+    payload.customer_message !== undefined && !isSameValue(linkedOrder.customer_message, normalizeNotes(payload.customer_message));
+  const internalMessageChanged =
+    payload.internal_message !== undefined && !isSameValue(linkedOrder.internal_notes, normalizeNotes(payload.internal_message));
+  const changed = jobFieldsChanged || customerMessageChanged || internalMessageChanged || nextOrderStatus !== linkedOrder.status;
 
   const now = new Date().toISOString();
-  const attempts = job.attempts + Math.max(0, Math.floor(payload.attempts_increment || 0));
-  const sets: string[] = ["updated_at = ?", "attempts = ?"];
-  const args: unknown[] = [now, attempts];
+  const result = await db
+    .prepare(
+      "update automation_jobs set status=?, current_step=?, last_error=?, error_code=?, heartbeat_at=?, lease_expires_at=?, updated_at=? where id=? and locked_by=? and status in ('claimed','running') and lease_expires_at > ?",
+    )
+    .bind(
+      nextStatus,
+      currentStep,
+      lastError,
+      errorCode,
+      now,
+      new Date(Date.now() + DEFAULT_LEASE_TTL_SECONDS * 1000).toISOString(),
+      now,
+      jobId,
+      runnerId,
+      now,
+    )
+    .run();
+  if (resultChanges(result) !== 1) requireLease(null);
 
-  if (payload.status) {
-    sets.push("status = ?");
-    args.push(payload.status);
-  }
-  if (payload.current_step !== undefined) {
-    sets.push("current_step = ?");
-    args.push(payload.current_step || null);
-  }
-  if (payload.last_error !== undefined) {
-    sets.push("last_error = ?");
-    args.push(payload.last_error);
-  }
-
-  args.push(jobId);
-  await db.prepare(`update automation_jobs set ${sets.join(", ")} where id = ?`).bind(...args).run();
-
-  if (payload.order_status) {
-    await updateOrder(db, job.order_id, {
-      status: payload.order_status,
-      automation_status: payload.status || job.status,
-      current_step: payload.current_step,
-      needs_human: payload.needs_human,
-      last_error: payload.last_error,
-      customer_message: payload.last_error ? `自动化执行状态：${payload.last_error}` : undefined,
-      internal_notes: payload.last_error ? `自动化执行状态：${payload.last_error}` : undefined,
+  if (changed) {
+    await updateOrder(db, owned.order_id, {
+      status: nextOrderStatus !== linkedOrder.status ? nextOrderStatus : undefined,
+      automation_status: nextStatus,
+      current_step: currentStep || undefined,
+      customer_message: payload.customer_message,
+      internal_notes: payload.internal_message,
+      last_error: lastError,
+      error_code: errorCode,
     });
-  } else if (payload.needs_human !== undefined || payload.last_error !== undefined) {
-    await updateOrder(db, job.order_id, {
-      needs_human: payload.needs_human,
-      last_error: payload.last_error,
-    });
+    if (jobFieldsChanged) {
+      await appendOrderEvent(db, {
+        order_id: owned.order_id,
+        event_type: "step_changed",
+        old_status: linkedOrder.status,
+        new_status: nextOrderStatus,
+        message: payload.internal_message || `自动化步骤：${currentStep || "状态同步"}`,
+        visibility: "internal",
+        created_at: now,
+      });
+    }
   }
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed };
+}
 
+export async function transitionAutomationToWaitingCustomer(
+  db: D1Database,
+  jobId: number,
+  runnerId: string | null,
+  input: { current_step?: string; customer_message?: string; internal_message?: string },
+  force = false,
+): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "waiting_customer") return { job: current, changed: false };
+  if (current.status === "completed" || current.status === "cancelled") {
+    throw new AutomationStateError("invalid_transition", 409, "已结束的任务不能等待客户操作");
+  }
+  if (!force) requireLease(await getOwnedAutomationJob(db, jobId, runnerId || "", new Date().toISOString()));
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      force
+        ? "update automation_jobs set status='waiting_customer', current_step=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status not in ('completed','cancelled')"
+        : "update automation_jobs set status='waiting_customer', current_step=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
+    )
+    .bind(
+      normalizeNotes(input.current_step) || "等待客户操作",
+      now,
+      jobId,
+      ...(force ? [] : [runnerId]),
+    )
+    .run();
+  if (resultChanges(result) !== 1) requireLease(null);
+
+  const message = normalizeNotes(input.customer_message) || "请完成客户本人需要进行的操作后，再继续处理订单。";
+  await updateOrder(db, current.order_id, {
+    status: "waiting_customer",
+    automation_status: "waiting_customer",
+    current_step: normalizeNotes(input.current_step) || "等待客户操作",
+    customer_message: message,
+    internal_notes: input.internal_message,
+  });
   await appendOrderEvent(db, {
-    order_id: job.order_id,
-    event_type: "automation_progress",
-    old_status: null,
-    new_status: null,
-    message: `自动化任务更新：${payload.current_step || payload.status || "状态同步"}`,
+    order_id: current.order_id,
+    event_type: "waiting_customer",
+    old_status: "waiting_customer",
+    new_status: "waiting_customer",
+    message: input.internal_message || "自动化任务暂停，等待客户本人操作。",
     visibility: "internal",
     created_at: now,
   });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function resumeAutomationJob(db: D1Database, jobId: number): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (!["waiting_customer", "needs_human"].includes(current.status)) return { job: current, changed: false };
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      "update automation_jobs set status='queued', current_step='继续处理', next_run_at=?, last_error=null, error_code=null, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status in ('waiting_customer','needs_human')",
+    )
+    .bind(now, now, jobId)
+    .run();
+  if (resultChanges(result) !== 1) return { job: requireJob(await getAutomationJobById(db, jobId)), changed: false };
+  await updateOrder(db, current.order_id, {
+    status: "in_progress",
+    automation_status: "queued",
+    needs_human: false,
+    current_step: "继续处理",
+    customer_message: "已恢复处理，等待自动化继续。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "manual_resume",
+    old_status: "in_progress",
+    new_status: "in_progress",
+    message: "自动化任务已恢复，重新等待执行器领取。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function requeueAutomationJob(db: D1Database, jobId: number): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "completed" || current.status === "cancelled") {
+    throw new AutomationStateError("invalid_transition", 409, "已完成或已取消的任务不能重新排队");
+  }
+  if (current.status === "queued") return { job: current, changed: false };
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      "update automation_jobs set status='queued', current_step='重新排队', attempts=0, next_run_at=?, last_error=null, error_code=null, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status not in ('completed','cancelled')",
+    )
+    .bind(now, now, jobId)
+    .run();
+  if (resultChanges(result) !== 1) return { job: requireJob(await getAutomationJobById(db, jobId)), changed: false };
+  await updateOrder(db, current.order_id, {
+    status: "in_progress",
+    automation_status: "queued",
+    needs_human: false,
+    current_step: "重新排队",
+    customer_message: "任务已重新排队，等待自动化继续。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "job_requeued",
+    old_status: "in_progress",
+    new_status: "in_progress",
+    message: "管理员已将自动化任务重新加入队列。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function transitionAutomationToNeedsHuman(
+  db: D1Database,
+  jobId: number,
+  runnerId: string | null,
+  reason: string,
+  force = false,
+): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "needs_human") return { job: current, changed: false };
+  if (current.status === "completed" || current.status === "cancelled") {
+    throw new AutomationStateError("invalid_transition", 409, "已结束的任务不能转人工");
+  }
+  if (!force) requireLease(await getOwnedAutomationJob(db, jobId, runnerId || "", new Date().toISOString()));
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      force
+        ? "update automation_jobs set status='needs_human', last_error=?, error_code='MANUAL_REVIEW_REQUIRED', locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status not in ('completed','cancelled')"
+        : "update automation_jobs set status='needs_human', last_error=?, error_code='MANUAL_REVIEW_REQUIRED', locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
+    )
+    .bind(reason || "自动化无法安全继续，需要人工处理。", now, jobId, ...(force ? [] : [runnerId]))
+    .run();
+  if (resultChanges(result) !== 1) requireLease(null);
+  await updateOrder(db, current.order_id, {
+    status: "needs_human",
+    automation_status: "needs_human",
+    needs_human: true,
+    customer_message: "订单需要人工处理，工作人员会继续跟进。",
+    internal_notes: reason || "自动化无法安全继续。",
+    error_code: "MANUAL_REVIEW_REQUIRED",
+    last_error: reason || "自动化无法安全继续。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "needs_human",
+    old_status: "needs_human",
+    new_status: "needs_human",
+    message: `自动化转人工：${reason || "无法安全继续"}`,
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function completeAutomationJob(
+  db: D1Database,
+  jobId: number,
+  runnerId: string,
+  resultJson?: string,
+): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "completed") return { job: current, changed: false };
+  if (current.status === "cancelled" || current.status === "failed") {
+    throw new AutomationStateError("invalid_transition", 409, "当前任务不能标记为完成");
+  }
+  requireLease(await getOwnedAutomationJob(db, jobId, runnerId, new Date().toISOString()));
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      "update automation_jobs set status='completed', current_step='处理完成', result_json=?, completed_at=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
+    )
+    .bind(resultJson || null, now, now, jobId, runnerId)
+    .run();
+  if (resultChanges(result) !== 1) requireLease(null);
+  await updateOrder(db, current.order_id, {
+    status: "completed",
+    automation_status: "completed",
+    current_step: "处理完成",
+    needs_human: false,
+    customer_message: "订单处理已完成。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "job_completed",
+    old_status: "completed",
+    new_status: "completed",
+    message: "自动化任务已完成。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function failAutomationJob(
+  db: D1Database,
+  jobId: number,
+  runnerId: string,
+  input: {
+    action: "retry" | "waiting_customer" | "needs_human" | "fail";
+    reason: string;
+    error_code?: AutomationErrorCode | string | null;
+    retry_delay_seconds?: number;
+  },
+): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "failed") return { job: current, changed: false };
+  if (input.action === "waiting_customer") return transitionAutomationToWaitingCustomer(db, jobId, runnerId, { internal_message: input.reason }, false);
+  if (input.action === "needs_human") return transitionAutomationToNeedsHuman(db, jobId, runnerId, input.reason, false);
+  requireLease(await getOwnedAutomationJob(db, jobId, runnerId, new Date().toISOString()));
+
+  const now = new Date().toISOString();
+  const maxAttempts = current.max_attempts || 3;
+  if (input.action === "retry" && current.attempts < maxAttempts) {
+    const delay = input.retry_delay_seconds && input.retry_delay_seconds > 0
+      ? Math.min(600, Math.floor(input.retry_delay_seconds))
+      : getRetryDelaySeconds(current.attempts);
+    const nextRun = new Date(Date.now() + delay * 1000).toISOString();
+    const result = await db
+      .prepare(
+        "update automation_jobs set status='retry_wait', next_run_at=?, last_error=?, error_code=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
+      )
+      .bind(nextRun, input.reason, input.error_code || null, now, jobId, runnerId)
+      .run();
+    if (resultChanges(result) !== 1) requireLease(null);
+    await updateOrder(db, current.order_id, {
+      automation_status: "retry_wait",
+      customer_message: "自动处理遇到临时问题，系统将在稍后重试。",
+      internal_notes: input.reason,
+      error_code: input.error_code || null,
+      last_error: input.reason,
+    });
+    await appendOrderEvent(db, {
+      order_id: current.order_id,
+      event_type: "retry_scheduled",
+      old_status: null,
+      new_status: null,
+      message: `自动化将在 ${delay} 秒后重试：${input.reason}`,
+      visibility: "internal",
+      created_at: now,
+    });
+    return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+  }
+
+  const result = await db
+    .prepare(
+      "update automation_jobs set status='failed', last_error=?, error_code=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
+    )
+    .bind(input.reason, input.error_code || "EXECUTOR_INTERNAL_ERROR", now, jobId, runnerId)
+    .run();
+  if (resultChanges(result) !== 1) requireLease(null);
+  await updateOrder(db, current.order_id, {
+    status: "needs_human",
+    automation_status: "failed",
+    needs_human: true,
+    customer_message: "自动处理未完成，需要人工跟进。",
+    internal_notes: input.reason,
+    error_code: input.error_code || "EXECUTOR_INTERNAL_ERROR",
+    last_error: input.reason,
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "job_failed",
+    old_status: "needs_human",
+    new_status: "needs_human",
+    message: `自动化任务失败：${input.reason}`,
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function cancelAutomationJob(db: D1Database, jobId: number): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.status === "cancelled") return { job: current, changed: false };
+  if (current.status === "completed") throw new AutomationStateError("invalid_transition", 409, "已完成的任务不能取消");
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      "update automation_jobs set status='cancelled', locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status <> 'completed'",
+    )
+    .bind(now, jobId)
+    .run();
+  if (resultChanges(result) !== 1) return { job: requireJob(await getAutomationJobById(db, jobId)), changed: false };
+  await updateOrder(db, current.order_id, {
+    status: "cancelled",
+    automation_status: "cancelled",
+    current_step: "已取消",
+    customer_message: "订单已取消，当前停止处理。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "job_cancelled",
+    old_status: "cancelled",
+    new_status: "cancelled",
+    message: "自动化任务已取消。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
 }
