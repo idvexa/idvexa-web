@@ -453,6 +453,7 @@ type AutomationJobWithOrder = AutomationJobRecord & {
   target_region: string;
   order_status: OrderStatus;
   order_needs_human: number;
+  automation_test: number;
 };
 
 const automationJobWithOrderSql = `
@@ -588,6 +589,7 @@ export async function claimNextAutomationJob(
   leaseTtlSeconds = DEFAULT_LEASE_TTL_SECONDS,
   at = new Date(),
   orderId?: number,
+  executorMode: "test" | "production" = "production",
 ): Promise<(AutomationJobRecord & { order_number: string; service_type: string; device_type: string; target_region: string }) | null> {
   const now = at.toISOString();
   const expires = new Date(at.getTime() + leaseTtlSeconds * 1000).toISOString();
@@ -606,11 +608,12 @@ export async function claimNextAutomationJob(
              or (j.status in ('claimed','running') and j.lease_expires_at is not null and j.lease_expires_at <= ?)
            )
            and (? is null or j.order_id = ?)
+           and j.executor_mode = ?
          order by j.created_at asc
          limit 1
        )`,
     )
-    .bind(runnerId, now, expires, now, now, now, now, orderId ?? null, orderId ?? null)
+    .bind(runnerId, now, expires, now, now, now, now, orderId ?? null, orderId ?? null, executorMode)
     .run();
   if (resultChanges(claimResult) !== 1) return null;
 
@@ -657,7 +660,33 @@ export async function claimNextAutomationJob(
     created_at: claimed.created_at,
     updated_at: claimed.updated_at,
     completed_at: claimed.completed_at,
+    executor_mode: claimed.executor_mode,
   };
+}
+
+export async function markOrderAutomationTest(
+  db: D1Database,
+  orderId: number,
+  enabled: boolean,
+): Promise<{ order_id: number; automation_test: boolean; executor_mode: string }> {
+  const order = await getOrderById(db, orderId);
+  if (!order) throw new AutomationStateError("order_not_found", 404, "订单不存在");
+  const job = await getAutomationJobByOrderId(db, orderId);
+  if (!job) throw new AutomationStateError("automation_not_eligible", 409, "该订单没有可标记的自动化任务");
+  const now = new Date().toISOString();
+  const mode = enabled ? "test" : "production";
+  await db.prepare("update orders set automation_test=?, updated_at=? where id=?").bind(enabled ? 1 : 0, now, orderId).run();
+  await db.prepare("update automation_jobs set executor_mode=?, updated_at=? where order_id=? and status not in ('completed','cancelled')").bind(mode, now, orderId).run();
+  await appendOrderEvent(db, {
+    order_id: orderId,
+    event_type: "automation_test_mode",
+    old_status: order.status,
+    new_status: order.status,
+    message: enabled ? "管理员已将订单标记为本地 Executor 测试任务。" : "管理员已取消订单的 Executor 测试标记。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { order_id: orderId, automation_test: enabled, executor_mode: mode };
 }
 
 export async function heartbeatAutomationJob(

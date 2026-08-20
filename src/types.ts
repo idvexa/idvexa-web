@@ -148,6 +148,7 @@ export interface OrderRecord {
   payment_provider: string | null;
   internal_notes: string | null;
   automation_eligible: number;
+  automation_test: number;
 }
 
 export interface OrderEventRecord {
@@ -179,4 +180,5 @@ export interface AutomationJobRecord {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  executor_mode: "test" | "production" | string;
 }

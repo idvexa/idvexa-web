@@ -16,6 +16,7 @@ import {
   getOrderTimeline,
   heartbeatAutomationJob,
   listAdminOrders,
+  markOrderAutomationTest,
   failAutomationJob,
   requeueAutomationJob,
   reportAutomationProgress,
@@ -434,6 +435,19 @@ app.patch("/api/admin/orders/:id", async (c) => {
   });
 });
 
+app.post("/api/admin/orders/:id/automation-test", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "订单ID非法");
+  if (c.env.AUTOMATION_DRY_RUN === "false") return fail(c, 409, "dry_run_required", "只有 AUTOMATION_DRY_RUN=true 才能标记测试任务");
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const enabled = body.enabled !== false;
+  try {
+    return ok(c, await markOrderAutomationTest(c.env.DB, id, enabled));
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
 app.post("/api/admin/automation/jobs/:id/pause", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
@@ -510,7 +524,8 @@ app.post("/api/automation/jobs/claim", async (c) => {
   const runnerId = text(body.runner_id) || "worker";
   const requestedLease = typeof body.lease_seconds === "number" ? String(body.lease_seconds) : c.env.AUTOMATION_LEASE_TTL_SECONDS;
   const requestedOrderId = typeof body.order_id === "number" && Number.isInteger(body.order_id) ? body.order_id : undefined;
-  const job = await claimNextAutomationJob(c.env.DB, runnerId, parseLeaseTtl(requestedLease), new Date(), requestedOrderId);
+  const requestedMode = body.executor_mode === "test" ? "test" : "production";
+  const job = await claimNextAutomationJob(c.env.DB, runnerId, parseLeaseTtl(requestedLease), new Date(), requestedOrderId, requestedMode);
   return ok(c, {
     job: automationJobView(job),
     dry_run: c.env.AUTOMATION_DRY_RUN !== "false",
