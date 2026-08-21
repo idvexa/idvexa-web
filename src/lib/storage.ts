@@ -686,7 +686,14 @@ export async function markOrderAutomationTest(
     visibility: "internal",
     created_at: now,
   });
-  return { order_id: orderId, automation_test: enabled, executor_mode: mode };
+  const savedOrder = await getOrderById(db, orderId);
+  const savedJob = await getAutomationJobByOrderId(db, orderId);
+  if (!savedOrder) throw new AutomationStateError("order_not_found", 404, "订单不存在");
+  return {
+    order_id: orderId,
+    automation_test: Number(savedOrder.automation_test) === 1,
+    executor_mode: savedJob?.executor_mode || mode,
+  };
 }
 
 export async function heartbeatAutomationJob(

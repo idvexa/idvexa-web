@@ -55,8 +55,8 @@ async function adminLogin() {
   return cookie.split(";")[0];
 }
 
-async function admin(cookie, path) {
-  return request(path, {}, { Cookie: cookie });
+async function admin(cookie, path, init = {}) {
+  return request(path, init, { Cookie: cookie });
 }
 
 async function wait(ms) {
@@ -66,6 +66,39 @@ async function wait(ms) {
 async function main() {
   const adminCookie = await adminLogin();
   const primary = await createOrder(`primary-${Date.now()}`);
+
+  const testPath = `/api/admin/orders/${primary.id}/automation-test`;
+  const initialDetail = await admin(adminCookie, `/api/admin/orders/${primary.id}`);
+  assert(initialDetail.data?.data?.order?.automation_test === 0, "普通订单默认 automation_test 应为 0");
+  assert(initialDetail.data?.data?.automation?.executor_mode === "production", "普通订单默认 executor_mode 应为 production");
+
+  const nonAdminChange = await request(testPath, {
+    method: "POST",
+    body: JSON.stringify({ automation_test: true, executor_mode: "test" }),
+  });
+  assert(nonAdminChange.response.status === 401, "非管理员不能修改 automation_test");
+
+  const enabled = await admin(adminCookie, testPath, {
+    method: "POST",
+    body: JSON.stringify({ automation_test: true, executor_mode: "test" }),
+  });
+  assert(enabled.response.ok && enabled.data?.data?.automation_test === true, "管理员设置 automation_test=true 失败");
+  assert(enabled.data?.data?.executor_mode === "test", "启用测试订单后 executor_mode 应为 test");
+  const enabledDetail = await admin(adminCookie, `/api/admin/orders/${primary.id}`);
+  assert(enabledDetail.data?.data?.order?.automation_test === 1, "设置 true 后数据库订单字段应为 1");
+  assert(enabledDetail.data?.data?.automation?.executor_mode === "test", "GET 详情应返回 executor_mode=test");
+  const adminPage = await request("/admin", {}, { Cookie: adminCookie });
+  assert(adminPage.response.ok && adminPage.text.includes("automation-test-toggle") && adminPage.text.includes("order.automation_test"), "管理员页面缺少测试订单持久化控件");
+
+  const disabled = await admin(adminCookie, testPath, {
+    method: "POST",
+    body: JSON.stringify({ automation_test: false, executor_mode: "production" }),
+  });
+  assert(disabled.response.ok && disabled.data?.data?.automation_test === false, "管理员设置 automation_test=false 失败");
+  assert(disabled.data?.data?.executor_mode === "production", "关闭测试订单后 executor_mode 应为 production");
+  const disabledDetail = await admin(adminCookie, `/api/admin/orders/${primary.id}`);
+  assert(disabledDetail.data?.data?.order?.automation_test === 0, "设置 false 后数据库订单字段应为 0");
+  assert(disabledDetail.data?.data?.automation?.executor_mode === "production", "关闭后 GET 详情应返回 executor_mode=production");
 
   const claims = await Promise.all([
     automation("/api/automation/jobs/claim", { runner_id: "integration-a", order_id: primary.id }),
@@ -124,6 +157,8 @@ async function main() {
   const publicOrder = await request(`/api/orders/lookup?order_number=${encodeURIComponent(primary.order_number)}&lookup_code=${encodeURIComponent(primary.lookup_code)}`);
   assert(publicOrder.response.ok && publicOrder.data?.data?.status === "completed", "完成后订单状态未同步");
   assert(!JSON.stringify(publicOrder.data?.data).includes("集成测试内部步骤"), "客户查询泄露内部日志");
+  assert(!Object.prototype.hasOwnProperty.call(publicOrder.data?.data || {}, "automation_test"), "客户查询不应暴露 automation_test");
+  assert(!Object.prototype.hasOwnProperty.call(publicOrder.data?.data || {}, "executor_mode"), "客户查询不应暴露 executor_mode");
 
   const leaseOrder = await createOrder(`lease-${Date.now()}`);
   const leaseClaim = await automation("/api/automation/jobs/claim", { runner_id: "lease-a", lease_seconds: 1, order_id: leaseOrder.id });

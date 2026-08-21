@@ -440,7 +440,12 @@ app.post("/api/admin/orders/:id/automation-test", async (c) => {
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "订单ID非法");
   if (c.env.AUTOMATION_DRY_RUN === "false") return fail(c, 409, "dry_run_required", "只有 AUTOMATION_DRY_RUN=true 才能标记测试任务");
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-  const enabled = body.enabled !== false;
+  const enabled = typeof body.automation_test === "boolean" ? body.automation_test : body.enabled !== false;
+  const requestedMode = typeof body.executor_mode === "string" ? text(body.executor_mode) : "";
+  const expectedMode = enabled ? "test" : "production";
+  if (requestedMode && requestedMode !== expectedMode) {
+    return fail(c, 400, "bad_request", `测试订单与执行器模式不匹配，应为 ${expectedMode}`);
+  }
   try {
     return ok(c, await markOrderAutomationTest(c.env.DB, id, enabled));
   } catch (error) {

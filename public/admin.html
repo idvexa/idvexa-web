@@ -255,7 +255,6 @@
         function syncExecutorModePreview() {
           const mode = automationTestToggle.value === "true" ? "test" : "production";
           executorModeSelect.value = mode;
-          executorModeLabel.textContent = mode === "test" ? "TEST" : "production";
         }
         automationTestToggle.addEventListener("change", syncExecutorModePreview);
         document.getElementById("automation-test-save").addEventListener("click", async () => {
@@ -265,15 +264,23 @@
             syncExecutorModePreview();
             return;
           }
-          await api(`/api/admin/orders/${id}/automation-test`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ enabled }),
-          });
-          await loadSummary();
-          await loadOrders();
-          await renderDetail(id);
-          alert("自动化测试设置已保存");
+          try {
+            const saved = await api(`/api/admin/orders/${id}/automation-test`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ automation_test: enabled, executor_mode: enabled ? "test" : "production" }),
+            });
+            if (saved.automation_test !== enabled || saved.executor_mode !== (enabled ? "test" : "production")) {
+              throw new Error("服务器返回的保存值与请求不一致");
+            }
+            await loadSummary();
+            await loadOrders();
+            await renderDetail(id);
+            alert(`自动化测试设置已保存：测试订单=${saved.automation_test ? "是" : "否"}，执行器模式=${saved.executor_mode}`);
+          } catch (error) {
+            await renderDetail(id);
+            alert(`自动化测试设置保存失败：${error.message || "请求失败"}`);
+          }
         });
 
         if (automation) {
