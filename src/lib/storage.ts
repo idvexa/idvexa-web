@@ -668,31 +668,93 @@ export async function markOrderAutomationTest(
   db: D1Database,
   orderId: number,
   enabled: boolean,
-): Promise<{ order_id: number; automation_test: boolean; executor_mode: string }> {
+): Promise<{ order_id: number; automation_test: boolean; executor_mode: string; job_id: number | null; job_status: string | null }> {
   const order = await getOrderById(db, orderId);
   if (!order) throw new AutomationStateError("order_not_found", 404, "订单不存在");
   const job = await getAutomationJobByOrderId(db, orderId);
-  if (!job) throw new AutomationStateError("automation_not_eligible", 409, "该订单没有可标记的自动化任务");
   const now = new Date().toISOString();
+  const running = job && ["claimed", "running"].includes(job.status);
+  const currentEnabled = Number(order.automation_test) === 1;
+
+  if (!enabled && running && job?.executor_mode === "test") {
+    throw new AutomationStateError("test_job_running", 409, "测试任务正在运行，请先停止测试任务后再关闭测试标记");
+  }
+
+  if (enabled && currentEnabled && job?.executor_mode === "test" && job.status !== "cancelled") {
+    return {
+      order_id: orderId,
+      automation_test: true,
+      executor_mode: "test",
+      job_id: job.id,
+      job_status: job.status,
+    };
+  }
+
+  if (!enabled && !currentEnabled && (!job || job.executor_mode !== "test")) {
+    return {
+      order_id: orderId,
+      automation_test: false,
+      executor_mode: "production",
+      job_id: job?.id || null,
+      job_status: job?.status || null,
+    };
+  }
+
+  const statements: D1PreparedStatement[] = [];
   const mode = enabled ? "test" : "production";
-  await db.prepare("update orders set automation_test=?, updated_at=? where id=?").bind(enabled ? 1 : 0, now, orderId).run();
-  await db.prepare("update automation_jobs set executor_mode=?, updated_at=? where order_id=? and status not in ('completed','cancelled')").bind(mode, now, orderId).run();
-  await appendOrderEvent(db, {
-    order_id: orderId,
-    event_type: "automation_test_mode",
-    old_status: order.status,
-    new_status: order.status,
-    message: enabled ? "管理员已将订单标记为本地 Executor 测试任务。" : "管理员已取消订单的 Executor 测试标记。",
-    visibility: "internal",
-    created_at: now,
-  });
+  statements.push(db.prepare("update orders set automation_test=?, updated_at=? where id=?").bind(enabled ? 1 : 0, now, orderId));
+
+  if (enabled) {
+    if (running) {
+      throw new AutomationStateError("automation_job_running", 409, "自动化任务正在运行，请先停止后再切换为测试任务");
+    }
+    if (job) {
+      statements.push(
+        db.prepare(
+          "update automation_jobs set status='queued', executor_mode='test', current_step='测试任务待处理', attempts=0, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, next_run_at=null, last_error=null, error_code=null, result_json=null, completed_at=null, updated_at=? where id=?",
+        ).bind(now, job.id),
+      );
+    } else {
+      statements.push(
+        db.prepare(
+          "insert into automation_jobs(order_id,status,current_step,attempts,max_attempts,locked_at,locked_by,last_error,created_at,updated_at,executor_mode) values(?,?,?,?,?,?,?,?,?,?,?)",
+        ).bind(orderId, "queued", "测试任务待处理", 0, 3, null, null, null, now, now, "test"),
+      );
+    }
+  } else if (job?.executor_mode === "test") {
+    statements.push(
+      db.prepare(
+        "update automation_jobs set status=case when status in ('completed','cancelled') then status else 'cancelled' end, executor_mode='production', locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, next_run_at=null, updated_at=? where id=?",
+      ).bind(now, job.id),
+    );
+  }
+
+  statements.push(
+    db.prepare(
+      "insert into order_events(order_id,event_type,old_status,new_status,message,visibility,created_at) values(?,?,?,?,?,?,?)",
+    ).bind(
+      orderId,
+      "automation_test_mode",
+      order.status,
+      order.status,
+      enabled
+        ? (job ? "管理员已将订单标记为本地 Executor 测试任务并复用测试任务。" : "管理员已将订单标记为本地 Executor 测试任务并创建测试任务。")
+        : "管理员已取消订单的 Executor 测试标记并关闭测试任务。",
+      "internal",
+      now,
+    ),
+  );
+
+  await db.batch(statements);
   const savedOrder = await getOrderById(db, orderId);
   const savedJob = await getAutomationJobByOrderId(db, orderId);
   if (!savedOrder) throw new AutomationStateError("order_not_found", 404, "订单不存在");
   return {
     order_id: orderId,
     automation_test: Number(savedOrder.automation_test) === 1,
-    executor_mode: savedJob?.executor_mode || mode,
+    executor_mode: savedOrder.automation_test ? savedJob?.executor_mode || mode : "production",
+    job_id: savedJob?.id || null,
+    job_status: savedJob?.status || null,
   };
 }
 

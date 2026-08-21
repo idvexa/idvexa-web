@@ -26,11 +26,11 @@ async function automation(path, body = {}) {
   return request(path, { method: "POST", body: JSON.stringify(body) }, { Authorization: `Bearer ${token}` });
 }
 
-async function createOrder(marker) {
+async function createOrder(marker, serviceType = "问题诊断") {
   const result = await request("/api/orders", {
     method: "POST",
     body: JSON.stringify({
-      service_type: "问题诊断",
+      service_type: serviceType,
       device_type: "iPhone 15",
       target_region: "美国",
       issue_type: "集成测试",
@@ -66,9 +66,10 @@ async function wait(ms) {
 async function main() {
   const adminCookie = await adminLogin();
   const primary = await createOrder(`primary-${Date.now()}`);
+  const controlOrder = await createOrder(`control-${Date.now()}`);
 
-  const testPath = `/api/admin/orders/${primary.id}/automation-test`;
-  const initialDetail = await admin(adminCookie, `/api/admin/orders/${primary.id}`);
+  const testPath = `/api/admin/orders/${controlOrder.id}/automation-test`;
+  const initialDetail = await admin(adminCookie, `/api/admin/orders/${controlOrder.id}`);
   assert(initialDetail.data?.data?.order?.automation_test === 0, "普通订单默认 automation_test 应为 0");
   assert(initialDetail.data?.data?.automation?.executor_mode === "production", "普通订单默认 executor_mode 应为 production");
 
@@ -84,7 +85,7 @@ async function main() {
   });
   assert(enabled.response.ok && enabled.data?.data?.automation_test === true, "管理员设置 automation_test=true 失败");
   assert(enabled.data?.data?.executor_mode === "test", "启用测试订单后 executor_mode 应为 test");
-  const enabledDetail = await admin(adminCookie, `/api/admin/orders/${primary.id}`);
+  const enabledDetail = await admin(adminCookie, `/api/admin/orders/${controlOrder.id}`);
   assert(enabledDetail.data?.data?.order?.automation_test === 1, "设置 true 后数据库订单字段应为 1");
   assert(enabledDetail.data?.data?.automation?.executor_mode === "test", "GET 详情应返回 executor_mode=test");
   const adminPage = await request("/admin", {}, { Cookie: adminCookie });
@@ -96,9 +97,47 @@ async function main() {
   });
   assert(disabled.response.ok && disabled.data?.data?.automation_test === false, "管理员设置 automation_test=false 失败");
   assert(disabled.data?.data?.executor_mode === "production", "关闭测试订单后 executor_mode 应为 production");
-  const disabledDetail = await admin(adminCookie, `/api/admin/orders/${primary.id}`);
+  const disabledDetail = await admin(adminCookie, `/api/admin/orders/${controlOrder.id}`);
   assert(disabledDetail.data?.data?.order?.automation_test === 0, "设置 false 后数据库订单字段应为 0");
   assert(disabledDetail.data?.data?.automation?.executor_mode === "production", "关闭后 GET 详情应返回 executor_mode=production");
+
+  const noJobOrder = await createOrder(`no-job-${Date.now()}`, "海外账户注册协助");
+  const noJobBefore = await admin(adminCookie, `/api/admin/orders/${noJobOrder.id}`);
+  assert(noJobBefore.data?.data?.order?.automation_test === 0, "无 job 普通订单默认 automation_test 应为 0");
+  assert(noJobBefore.data?.data?.automation === null, "无 job 普通订单不应有 automation job");
+  const noJobPath = `/api/admin/orders/${noJobOrder.id}/automation-test`;
+  const noJobEnabled = await admin(adminCookie, noJobPath, {
+    method: "POST",
+    body: JSON.stringify({ automation_test: true, executor_mode: "test" }),
+  });
+  assert(noJobEnabled.response.ok && noJobEnabled.data?.data?.automation_test === true, "无 job 订单设置测试标记失败");
+  assert(noJobEnabled.data?.data?.executor_mode === "test", "新建测试任务 executor_mode 应为 test");
+  assert(noJobEnabled.data?.data?.job_id, "新建测试任务应返回 job_id");
+  const noJobAfter = await admin(adminCookie, `/api/admin/orders/${noJobOrder.id}`);
+  assert(noJobAfter.data?.data?.order?.automation_test === 1, "无 job 订单保存后 automation_test 应为 1");
+  assert(noJobAfter.data?.data?.automation?.status === "queued", "新建测试任务应为 queued");
+  assert(noJobAfter.data?.data?.automation?.executor_mode === "test", "新建任务应为 test 模式");
+  const noJobRepeat = await admin(adminCookie, noJobPath, {
+    method: "POST",
+    body: JSON.stringify({ automation_test: true, executor_mode: "test" }),
+  });
+  assert(noJobRepeat.response.ok && noJobRepeat.data?.data?.job_id === noJobEnabled.data.data.job_id, "重复保存应复用同一个测试 job");
+  const listedJobs = await request("/api/automation/jobs", {}, { Authorization: `Bearer ${token}` });
+  const matchingTestJobs = (listedJobs.data?.data || []).filter((item) => item.order_id === noJobOrder.id && item.executor_mode === "test");
+  assert(matchingTestJobs.length === 1, `同一订单只能有一个测试 job，实际 ${matchingTestJobs.length}`);
+  const productionClaim = await automation("/api/automation/jobs/claim", { runner_id: "production-guard", order_id: noJobOrder.id, executor_mode: "production" });
+  assert(productionClaim.response.ok && !productionClaim.data?.data?.job, "Production Executor 不得 Claim 测试 job");
+  const testClaim = await automation("/api/automation/jobs/claim", { runner_id: "test-guard", order_id: noJobOrder.id, executor_mode: "test" });
+  assert(testClaim.response.ok && testClaim.data?.data?.job?.id === noJobEnabled.data.data.job_id, "Test Executor 应能 Claim 测试 job");
+  const runningDisable = await admin(adminCookie, noJobPath, {
+    method: "POST",
+    body: JSON.stringify({ automation_test: false, executor_mode: "production" }),
+  });
+  assert(runningDisable.response.status === 409, "运行中的测试 job 不得静默切回普通订单");
+  const noJobPublic = await request(`/api/orders/lookup?order_number=${encodeURIComponent(noJobOrder.order_number)}&lookup_code=${encodeURIComponent(noJobOrder.lookup_code)}`);
+  assert(noJobPublic.response.ok, "无 job 测试订单客户查询应可用");
+  assert(!Object.prototype.hasOwnProperty.call(noJobPublic.data?.data || {}, "automation_test"), "客户查询不应暴露 automation_test");
+  assert(!Object.prototype.hasOwnProperty.call(noJobPublic.data?.data || {}, "executor_mode"), "客户查询不应暴露 executor_mode");
 
   const claims = await Promise.all([
     automation("/api/automation/jobs/claim", { runner_id: "integration-a", order_id: primary.id }),
