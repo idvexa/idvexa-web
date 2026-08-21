@@ -140,6 +140,8 @@
         const automation = data.automation;
         const customerLogs = timeline.filter((item) => item.visibility === "customer");
         const internalLogs = timeline.filter((item) => item.visibility === "internal");
+        const automationTest = Number(order.automation_test || 0) === 1;
+        const executorMode = automation?.executor_mode === "test" ? "test" : "production";
         document.getElementById("detail").innerHTML = `
           <p><strong>订单号：</strong>${order.order_number}</p>
           <p><strong>状态：</strong>${statusMap[order.status] || order.status}</p>
@@ -166,6 +168,25 @@
                 <button class="btn secondary" id="automation-cancel" type="button">取消自动化</button>
               </div>
             ` : "<p>此服务暂不进入自动化队列。</p>"}
+          </section>
+          <section class="panel">
+            <h4>自动化测试</h4>
+            <p><strong>测试订单：</strong>${automationTest ? "是" : "否"}</p>
+            <p><strong>执行器模式：</strong><span id="executor-mode-label">${executorMode === "test" ? "TEST" : "production"}</span></p>
+            <label>测试订单设置
+              <select id="automation-test-toggle">
+                <option value="false" ${automationTest ? "" : "selected"}>否</option>
+                <option value="true" ${automationTest ? "selected" : ""}>是</option>
+              </select>
+            </label>
+            <label>执行器模式
+              <select id="executor-mode" disabled>
+                <option value="production" ${executorMode === "production" ? "selected" : ""}>production</option>
+                <option value="test" ${executorMode === "test" ? "selected" : ""}>TEST</option>
+              </select>
+            </label>
+            <p>只有标记为测试订单后，Test Executor 才能领取该任务；普通订单默认保持 production。</p>
+            <button id="automation-test-save" class="btn secondary" type="button">保存自动化测试设置</button>
           </section>
           <p><strong>设备/地区：</strong>${esc(order.device_type)} / ${esc(order.target_region)}</p>
           <p><strong>问题：</strong>${esc(order.issue_type)}</p>
@@ -227,6 +248,33 @@
         document.getElementById("next-status").value = order.status;
         document.getElementById("automation_status").value = order.automation_status || "";
         document.getElementById("current_step").value = order.current_step || "";
+
+        const automationTestToggle = document.getElementById("automation-test-toggle");
+        const executorModeSelect = document.getElementById("executor-mode");
+        const executorModeLabel = document.getElementById("executor-mode-label");
+        function syncExecutorModePreview() {
+          const mode = automationTestToggle.value === "true" ? "test" : "production";
+          executorModeSelect.value = mode;
+          executorModeLabel.textContent = mode === "test" ? "TEST" : "production";
+        }
+        automationTestToggle.addEventListener("change", syncExecutorModePreview);
+        document.getElementById("automation-test-save").addEventListener("click", async () => {
+          const enabled = automationTestToggle.value === "true";
+          if (enabled && !automationTest && !confirm("确认将这个普通订单标记为自动化测试订单吗？Test Executor 之后可以领取该测试任务。")) {
+            automationTestToggle.value = automationTest ? "true" : "false";
+            syncExecutorModePreview();
+            return;
+          }
+          await api(`/api/admin/orders/${id}/automation-test`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled }),
+          });
+          await loadSummary();
+          await loadOrders();
+          await renderDetail(id);
+          alert("自动化测试设置已保存");
+        });
 
         if (automation) {
           const actionMap = {
