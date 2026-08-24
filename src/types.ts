@@ -99,7 +99,7 @@ export function isAutomationEligibleService(serviceType: string): boolean {
   return AUTOMATION_ELIGIBLE_SERVICE_TYPES.includes(serviceType as (typeof AUTOMATION_ELIGIBLE_SERVICE_TYPES)[number]);
 }
 
-export const SERVICE_PRICE_CNY = 30;
+export const SERVICE_PRICE_CNY = 29.9;
 
 export const SERVICE_TYPES = [
   "海外账户注册协助",

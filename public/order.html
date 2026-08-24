@@ -70,6 +70,7 @@
           <div class="panel">
             <h3>订单：${data.order_number}</h3>
             <p>服务：${data.service_type}</p>
+            <p>服务费用：¥${data.price_cny ?? data.amount ?? '29.9'}（${data.price_cny ?? data.amount ?? '29.9'} ${data.currency || 'CNY'}）</p>
             <p>创建时间：${new Date(data.created_at).toLocaleString()}</p>
             <p>更新时间：${new Date(data.updated_at).toLocaleString()}</p>
             <p>当前状态：<span class="status-tag">${statusLabel[data.status] || data.status}</span></p>

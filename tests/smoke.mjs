@@ -77,8 +77,8 @@ async function main() {
   log("创建订单", createPass, createPass ? createResult.data.data.order_number : JSON.stringify(createResult.data || createResult.text));
   ok = ok && createPass;
 
-  const pricePass = createResult.data?.data?.price_cny === 30 && createResult.data?.data?.currency === "CNY";
-  log("统一服务价格为 30 元", pricePass);
+  const pricePass = createResult.data?.data?.price_cny === 29.9 && createResult.data?.data?.currency === "CNY";
+  log("统一服务价格为 29.9 元", pricePass);
   ok = ok && pricePass;
 
   const orderNumber = createResult.data?.data?.order_number;
@@ -88,6 +88,10 @@ async function main() {
   const queryPass = queryResult.response.ok && queryResult.data?.ok && queryResult.data.data?.order_number === orderNumber;
   log("查询订单", queryPass, queryPass ? `status=${queryResult.data.data.status}` : JSON.stringify(queryResult.data || queryResult.text));
   ok = ok && queryPass;
+
+  const queryPricePass = queryResult.data?.data?.price_cny === 29.9 && queryResult.data?.data?.currency === "CNY";
+  log("客户查询接口显示 29.9 CNY", queryPricePass);
+  ok = ok && queryPricePass;
 
   const publicContactHidden = !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "phone") &&
     !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "email");
@@ -178,7 +182,9 @@ async function main() {
   const homeFlowPass = homePage.response.ok && homePage.text.includes("统一服务价") &&
     homePage.text.includes('name="target_region"') && homePage.text.includes('name="phone"') &&
     homePage.text.includes('name="email"');
-  log("首页展示 30 元办理流程和双联系方式表单", homeFlowPass);
+  const homePricePass = homePage.text.includes("¥29.9") && homePage.text.includes("29.9 元");
+  log("首页展示 29.9 元办理流程和双联系方式表单", homeFlowPass && homePricePass);
+  ok = ok && homePricePass;
   ok = ok && homeFlowPass;
 
   const notFound = await fetch(`${base}/not-exists-page`);
@@ -205,8 +211,8 @@ async function main() {
         log("管理员订单详情查询", false, "详情数据异常");
         ok = false;
       } else {
-        const adminContactPass = adminOrder.phone === createPayload.phone && adminOrder.email === createPayload.email && adminOrder.amount === 30;
-        log("后台清晰保存手机号、邮箱和价格", adminContactPass);
+        const adminContactPass = adminOrder.phone === createPayload.phone && adminOrder.email === createPayload.email && adminOrder.amount === 29.9;
+        log("后台清晰保存手机号、邮箱和 29.9 元价格", adminContactPass);
         ok = ok && adminContactPass;
 
         const beforeCount = orderEvents.length;

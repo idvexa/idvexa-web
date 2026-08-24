@@ -147,7 +147,7 @@
           <p><strong>状态：</strong>${statusMap[order.status] || order.status}</p>
           <p><strong>进度说明：</strong>${esc(order.progress || "暂无")}</p>
           <p><strong>服务：</strong>${esc(order.service_type)}</p>
-          <p><strong>服务价格：</strong>¥${esc(order.amount ?? 30)}</p>
+          <p><strong>服务价格：</strong>¥${esc(order.amount ?? 29.9)}</p>
           <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
           <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
           <section class="panel">
@@ -350,7 +350,7 @@
                 <strong>${esc(item.order_number)}</strong>
                 <span>${esc(statusMap[item.status] || item.status)}</span>
               </div>
-              <div><strong>${esc(item.service_type)}</strong><span>${esc(item.target_region || "地区未填写")} · ¥${esc(item.amount ?? 30)}</span></div>
+              <div><strong>${esc(item.service_type)}</strong><span>${esc(item.target_region || "地区未填写")} · ¥${esc(item.amount ?? 29.9)}</span></div>
               <div><span>手机：${esc(item.phone || "未单独填写")}</span><span>邮箱：${esc(item.email || "未单独填写")}</span></div>
               <div><span>${esc(new Date(item.updated_at).toLocaleString())}</span><button class="btn" data-id="${item.id}">查看</button></div>
             </div>`,

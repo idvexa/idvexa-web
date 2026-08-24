@@ -273,6 +273,9 @@ app.get("/api/orders/lookup", async (c) => {
   return ok(c, {
     order_number: order.order_number,
     service_type: order.service_type,
+    amount: order.amount ?? SERVICE_PRICE_CNY,
+    price_cny: order.amount ?? SERVICE_PRICE_CNY,
+    currency: "CNY",
     status: order.status,
     status_text: statusText(order.status),
     created_at: order.created_at,
