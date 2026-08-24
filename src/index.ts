@@ -58,6 +58,7 @@ interface Bindings {
   LOOKUP_CODE_PEPPER?: string;
   ALIPAY_QR_URL?: string;
   WECHAT_QR_URL?: string;
+  NOTIFY_WEBHOOK_URL?: string;
 }
 
 type AppEnv = { Bindings: Bindings };
@@ -107,6 +108,171 @@ function paymentConfig(c: any) {
     alipay_qr_url: alipayQrUrl || null,
     wechat_qr_url: wechatQrUrl || null,
   };
+}
+
+type RealtimeNotificationType = "new_order" | "payment_pending";
+
+interface RealtimeNotificationOrder {
+  id: number;
+  order_number: string;
+  amount?: number | null;
+  payment_provider?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+function realtimeNotificationLabel(type: RealtimeNotificationType): string {
+  return type === "payment_pending" ? "用户已提交付款，待确认" : "新订单";
+}
+
+function realtimeNotificationTitle(type: RealtimeNotificationType): string {
+  return type === "payment_pending" ? "待确认付款" : "新订单";
+}
+
+function adminOrderUrl(c: any, orderId: number): string {
+  const url = new URL("/admin", c.req.url);
+  url.searchParams.set("order_id", String(orderId));
+  return url.toString();
+}
+
+function realtimeErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function queueRealtimeNotification(
+  c: any,
+  input: {
+    type: RealtimeNotificationType;
+    order: RealtimeNotificationOrder;
+    occurred_at: string;
+  },
+) {
+  const webhookUrl = text(c.env.NOTIFY_WEBHOOK_URL);
+  if (!webhookUrl) return;
+
+  const amount = input.order.amount ?? SERVICE_PRICE_CNY;
+  const providerText = paymentProviderText(input.order.payment_provider) || "未选择";
+  const eventKey =
+    input.type === "new_order"
+      ? `new_order:${input.order.id}`
+      : `payment_pending:${input.order.id}:${input.occurred_at}`;
+  const payload = {
+    event_key: eventKey,
+    type: input.type,
+    type_text: realtimeNotificationLabel(input.type),
+    order_id: input.order.id,
+    order_number: input.order.order_number,
+    amount,
+    amount_text: `¥${amount}`,
+    payment_provider: input.order.payment_provider || null,
+    payment_provider_text: providerText,
+    occurred_at: input.occurred_at,
+    admin_order_url: adminOrderUrl(c, input.order.id),
+  };
+
+  const task = sendRealtimeNotification(c.env.DB, webhookUrl, payload);
+  if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(task);
+}
+
+async function sendRealtimeNotification(
+  db: D1Database,
+  webhookUrl: string,
+  payload: {
+    event_key: string;
+    type: RealtimeNotificationType;
+    order_id: number;
+    order_number: string;
+    [key: string]: unknown;
+  },
+): Promise<void> {
+  const now = nowIso();
+  try {
+    const inserted = await db
+      .prepare(
+        `insert into notification_webhook_deliveries(event_key,type,order_id,status,attempts,last_error,created_at,updated_at)
+         values(?,?,?,?,?,?,?,?)
+         on conflict(event_key) do nothing`,
+      )
+      .bind(payload.event_key, payload.type, payload.order_id, "queued", 0, null, now, now)
+      .run();
+    if (Number(inserted.meta?.changes || 0) !== 1) return;
+
+    const barkRequest = buildBarkRequest(webhookUrl, payload);
+    const response = barkRequest
+      ? await fetch(barkRequest.url, barkRequest.init)
+      : await fetch(webhookUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+    if (!response.ok) {
+      const errorText = `HTTP ${response.status}`;
+      await db
+        .prepare("update notification_webhook_deliveries set status=?, attempts=1, last_error=?, updated_at=? where event_key=?")
+        .bind("failed", errorText, nowIso(), payload.event_key)
+        .run();
+      console.error("notify_webhook_failed", {
+        type: payload.type,
+        order_number: payload.order_number,
+        error: errorText,
+      });
+      return;
+    }
+
+    await db
+      .prepare("update notification_webhook_deliveries set status=?, attempts=1, last_error=null, updated_at=? where event_key=?")
+      .bind("sent", nowIso(), payload.event_key)
+      .run();
+  } catch (error) {
+    console.error("notify_webhook_failed", {
+      type: payload.type,
+      order_number: payload.order_number,
+      error: realtimeErrorMessage(error),
+    });
+  }
+}
+
+function buildBarkRequest(
+  webhookUrl: string,
+  payload: {
+    type: RealtimeNotificationType;
+    order_number: string;
+    amount?: unknown;
+    amount_text?: unknown;
+    payment_provider_text?: unknown;
+    admin_order_url?: unknown;
+  },
+): { url: string; init: RequestInit } | null {
+  try {
+    const original = new URL(webhookUrl);
+    if (original.hostname !== "api.day.app") return null;
+
+    const deviceKey = original.pathname.split("/").filter(Boolean)[0];
+    if (!deviceKey) return null;
+
+    const title = realtimeNotificationTitle(payload.type);
+    const amountText = text(payload.amount_text) || `¥${payload.amount ?? SERVICE_PRICE_CNY}`;
+    const providerText = text(payload.payment_provider_text) || "未选择";
+    const body = [`订单号：${payload.order_number}`, `金额：${amountText}`, `付款方式：${providerText}`].join("\n");
+    const barkUrl = new URL(
+      `/${encodeURIComponent(deviceKey)}/${encodeURIComponent(title)}/${encodeURIComponent(body)}`,
+      original.origin,
+    );
+
+    original.searchParams.forEach((value, key) => {
+      barkUrl.searchParams.set(key, value);
+    });
+
+    const adminUrl = text(payload.admin_order_url);
+    if (adminUrl) barkUrl.searchParams.set("url", adminUrl);
+
+    return {
+      url: barkUrl.toString(),
+      init: { method: "GET" },
+    };
+  } catch {
+    return null;
+  }
 }
 
 function progressTextFromOrder(order: { status: OrderStatus; customer_message: string | null }): string {
@@ -270,6 +436,18 @@ app.post("/api/orders", async (c) => {
   const lookupCodeHash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
   try {
     const { id, order_number, created_at } = await createOrder(c.env.DB, input, lookupCodeHash, nowIso());
+    queueRealtimeNotification(c, {
+      type: "new_order",
+      order: {
+        id,
+        order_number,
+        amount: SERVICE_PRICE_CNY,
+        payment_provider: null,
+        created_at,
+        updated_at: created_at,
+      },
+      occurred_at: created_at,
+    });
     return ok(c, {
       id,
       order_number,
@@ -343,6 +521,18 @@ app.post("/api/orders/payment-submitted", async (c) => {
   const updated = await updateOrder(c.env.DB, order.id, {
     payment_status: "pending_confirmation",
     payment_provider: paymentProvider,
+  });
+  queueRealtimeNotification(c, {
+    type: "payment_pending",
+    order: {
+      id: updated.id,
+      order_number: updated.order_number,
+      amount: updated.amount ?? SERVICE_PRICE_CNY,
+      payment_provider: updated.payment_provider,
+      created_at: updated.created_at,
+      updated_at: updated.updated_at,
+    },
+    occurred_at: updated.updated_at,
   });
   return ok(c, {
     order_number: updated.order_number,

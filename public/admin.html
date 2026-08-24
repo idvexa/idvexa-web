@@ -375,6 +375,7 @@
               if (!confirm("确认执行这个自动化操作吗？")) return;
               await api(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) });
               await loadSummary();
+              await loadNotifications();
               await loadOrders();
               await renderDetail(id);
             });
@@ -457,6 +458,9 @@
         await loadSummary();
         await loadNotifications();
         await loadOrders();
+        const initialOrderId = Number(new URLSearchParams(location.search).get("order_id") || 0);
+        if (Number.isInteger(initialOrderId) && initialOrderId > 0) await renderDetail(initialOrderId);
+        setInterval(loadNotifications, 30000);
       }
       init();
     </script>
