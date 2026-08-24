@@ -129,6 +129,25 @@
         );
       }
 
+      function ensureSystemStatusPanel() {
+        if (document.getElementById("system-status-panel")) return;
+        const notificationPanel = document.getElementById("notification-panel");
+        notificationPanel.insertAdjacentHTML(
+          "afterend",
+          `<section class="panel system-status-panel" id="system-status-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">SYSTEM</span>
+                <h3>系统状态</h3>
+              </div>
+              <strong id="system-status-summary">检查中</strong>
+            </div>
+            <div class="ops-cards compact" id="system-status-cards"></div>
+            <p id="system-status-hint">仅显示脱敏运行状态，不展示任何敏感配置。</p>
+          </section>`,
+        );
+      }
+
       async function loadNotifications() {
         ensureNotificationPanel();
         const data = await api("/api/admin/notifications");
@@ -158,6 +177,48 @@
         document.querySelectorAll("#notification-list [data-order-id]").forEach((button) => {
           button.addEventListener("click", () => renderDetail(Number(button.dataset.orderId)));
         });
+      }
+
+      async function loadSystemStatus() {
+        ensureNotificationPanel();
+        ensureSystemStatusPanel();
+        const panel = document.getElementById("system-status-panel");
+        try {
+          const data = await api("/api/admin/system-status");
+          const notificationStatus = data.notifications?.status || "unknown";
+          const hasProblem = data.worker?.status !== "ok" || data.d1?.status !== "ok" || notificationStatus === "degraded";
+          document.getElementById("system-status-summary").textContent = hasProblem ? "需要关注" : "运行正常";
+          document.getElementById("system-status-cards").innerHTML = [
+            { label: "Worker", value: data.worker?.status === "ok" ? "正常" : "异常", hint: `版本 ${data.version || "-"}` },
+            { label: "D1", value: data.d1?.status === "ok" ? "正常" : "异常", hint: "数据库连通性" },
+            {
+              label: "Bark 通知",
+              value: notificationStatus === "disabled" ? "未配置" : notificationStatus === "degraded" ? "异常" : "正常",
+              hint: `24小时失败 ${Number(data.notifications?.recent_failed_count || 0)} 次`,
+            },
+            {
+              label: "最近错误",
+              value: `${Number(data.recent_errors?.last_24h || 0)} 条`,
+              hint: `近1小时 ${Number(data.recent_errors?.last_hour || 0)} 条`,
+            },
+          ]
+            .map(
+              (item) => `
+                <div class="card metric-card status-card">
+                  <span>${esc(item.label)}</span>
+                  <strong>${esc(item.value)}</strong>
+                  <small>${esc(item.hint)}</small>
+                </div>`,
+            )
+            .join("");
+          document.getElementById("system-status-hint").textContent = `最近检查：${esc(new Date(data.checked_at).toLocaleString())}`;
+          panel.classList.toggle("needs-attention", hasProblem);
+        } catch {
+          document.getElementById("system-status-summary").textContent = "状态获取失败";
+          document.getElementById("system-status-cards").innerHTML = "";
+          document.getElementById("system-status-hint").textContent = "请稍后重试，或检查后台接口。";
+          panel.classList.add("needs-attention");
+        }
       }
 
       let lastNeedsHumanCount = 0;
@@ -697,10 +758,12 @@
         }
         await loadSummary();
         await loadNotifications();
+        await loadSystemStatus();
         await loadOrders();
         const initialOrderId = Number(new URLSearchParams(location.search).get("order_id") || 0);
         if (Number.isInteger(initialOrderId) && initialOrderId > 0) await renderDetail(initialOrderId);
         setInterval(loadNotifications, 30000);
+        setInterval(loadSystemStatus, 60000);
       }
       init();
     </script>

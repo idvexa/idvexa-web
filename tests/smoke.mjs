@@ -287,6 +287,16 @@ async function main() {
   log("页面返回基础安全响应头", securityHeadersPass);
   ok = ok && securityHeadersPass;
 
+  const healthz = await jsonFetch("/healthz");
+  const healthText = JSON.stringify(healthz.data || {});
+  const healthzPass = healthz.response.ok &&
+    healthz.data?.data?.worker?.status === "ok" &&
+    ["ok", "error"].includes(healthz.data?.data?.d1?.status) &&
+    typeof healthz.data?.data?.version === "string" &&
+    !/ADMIN_|SECRET|TOKEN|LOOKUP|QR_URL|AUTOMATION_API_TOKEN|@|\\+86|lookup_code|wechat\\.jpg|alipay\\.jpg/i.test(healthText);
+  log("公开健康检查只返回脱敏系统状态", healthzPass);
+  ok = ok && healthzPass;
+
   const customerXssEscapePass =
     orderPage.text.includes("escapeHtml(data.processing_note") &&
     orderPage.text.includes("escapeHtml(item.step)") &&
@@ -326,9 +336,22 @@ async function main() {
       adminPageWithSession.text.includes("showToast") &&
       !adminPageWithSession.text.includes("alert(") &&
       adminPageWithSession.text.includes("未处理通知") &&
+      adminPageWithSession.text.includes("系统状态") &&
+      adminPageWithSession.text.includes("/api/admin/system-status") &&
       adminPageWithSession.text.includes("处理备注");
     log("后台支持运营首页、复制、快捷操作、通知和处理备注", adminStatusUiPass);
     ok = ok && adminStatusUiPass;
+
+    const systemStatus = await adminFetch(adminSession.cookie, "/api/admin/system-status");
+    const systemStatusText = JSON.stringify(systemStatus.data || {});
+    const systemStatusPass = systemStatus.response.ok &&
+      systemStatus.data?.data?.worker?.status === "ok" &&
+      ["ok", "error"].includes(systemStatus.data?.data?.d1?.status) &&
+      typeof systemStatus.data?.data?.recent_errors?.last_24h === "number" &&
+      Object.prototype.hasOwnProperty.call(systemStatus.data?.data?.notifications || {}, "recent_failed_count") &&
+      !/ADMIN_|SECRET|TOKEN|LOOKUP|QR_URL|AUTOMATION_API_TOKEN|@|\\+86|lookup_code|wechat\\.jpg|alipay\\.jpg/i.test(systemStatusText);
+    log("后台系统状态返回脱敏运行监控", systemStatusPass);
+    ok = ok && systemStatusPass;
 
     const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
     const listData = Array.isArray(orderList.data?.data) ? orderList.data.data : (Array.isArray(orderList.data) ? orderList.data : []);

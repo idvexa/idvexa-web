@@ -66,6 +66,9 @@ type AppEnv = { Bindings: Bindings };
 const app = new Hono<AppEnv>();
 
 app.use("*", async (c, next) => {
+  const requestId = text(c.req.header("cf-ray")) || crypto.randomUUID();
+  (c as any).set?.("requestId", requestId);
+  c.header("X-Request-ID", requestId);
   await next();
   setSecurityHeaders(c);
 });
@@ -80,6 +83,8 @@ const sensitiveInput = /密码|账号密码|验证码|2fa|two-factor|恢复密�
 const phonePattern = /^\+?[0-9\s()\-]{6,24}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
+const APP_VERSION = "idvexa-web-monitoring-v1";
+const SYSTEM_ALERT_COOLDOWN_SECONDS = 30 * 60;
 const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
 
 const fieldLengthLimits: Partial<Record<keyof CreateOrderInput, number>> = {
@@ -203,11 +208,58 @@ async function readJsonBody(c: any): Promise<{ ok: true; value: Record<string, u
   return { ok: true, value: value as Record<string, unknown> };
 }
 
-function logServerError(label: string, error: unknown, context: Record<string, unknown> = {}) {
-  console.error(label, {
-    ...context,
-    error: error instanceof Error ? error.message : String(error),
+function getRequestId(c: any): string {
+  return text(c.get?.("requestId")) || text(c.req?.header?.("cf-ray")) || "unknown";
+}
+
+function safeErrorType(value: string): string {
+  return value.replace(/[^a-z0-9_:.-]/gi, "_").slice(0, 80) || "server_error";
+}
+
+function errorLogEntry(c: any, statusCode: number, errorType: string) {
+  return {
+    time: nowIso(),
+    request_id: getRequestId(c),
+    path: new URL(c.req.url).pathname,
+    status_code: statusCode,
+    error_type: safeErrorType(errorType),
+  };
+}
+
+function logServerError(label: string, _error: unknown, context: Record<string, unknown> = {}) {
+  console.error("server_error", {
+    time: nowIso(),
+    request_id: text(context.request_id) || "unknown",
+    path: text(context.path) || "unknown",
+    status_code: Number(context.status_code || 500),
+    error_type: safeErrorType(label),
   });
+}
+
+async function recordSanitizedError(c: any, statusCode: number, errorType: string) {
+  const entry = errorLogEntry(c, statusCode, errorType);
+  console.error("server_error", entry);
+  try {
+    await c.env.DB
+      .prepare("insert into system_error_logs(request_id,path,status_code,error_type,created_at) values(?,?,?,?,?)")
+      .bind(entry.request_id, entry.path, entry.status_code, entry.error_type, entry.time)
+      .run();
+  } catch {
+    return;
+  }
+  if (statusCode >= 500) {
+    const webhookUrl = text(c.env.NOTIFY_WEBHOOK_URL);
+    if (webhookUrl) {
+      const task = sendSystemAlert(
+        c.env.DB,
+        webhookUrl,
+        `service_error:${entry.path}:${entry.error_type}`,
+        "IDVexa 严重服务错误",
+        `接口：${entry.path}\n状态码：${statusCode}\n错误类型：${entry.error_type}`,
+      );
+      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(task);
+    }
+  }
 }
 
 function applySecurityHeaders(headers: Headers) {
@@ -362,11 +414,14 @@ async function sendRealtimeNotification(
         .prepare("update notification_webhook_deliveries set status=?, attempts=1, last_error=?, updated_at=? where event_key=?")
         .bind("failed", errorText, nowIso(), payload.event_key)
         .run();
-      console.error("notify_webhook_failed", {
-        type: payload.type,
-        order_number: payload.order_number,
-        error: errorText,
+      console.error("server_error", {
+        time: nowIso(),
+        request_id: "background",
+        path: "notification_webhook",
+        status_code: response.status,
+        error_type: "notify_webhook_failed",
       });
+      await recordNotificationFailure(db, webhookUrl, "notify_webhook_failed");
       return;
     }
 
@@ -374,13 +429,79 @@ async function sendRealtimeNotification(
       .prepare("update notification_webhook_deliveries set status=?, attempts=1, last_error=null, updated_at=? where event_key=?")
       .bind("sent", nowIso(), payload.event_key)
       .run();
-  } catch (error) {
-    console.error("notify_webhook_failed", {
-      type: payload.type,
-      order_number: payload.order_number,
-      error: realtimeErrorMessage(error),
+    await resetNotificationFailure(db);
+  } catch {
+    console.error("server_error", {
+      time: nowIso(),
+      request_id: "background",
+      path: "notification_webhook",
+      status_code: 502,
+      error_type: "notify_webhook_failed",
+    });
+    await recordNotificationFailure(db, webhookUrl, "notify_webhook_exception");
+  }
+}
+
+async function sendSystemAlert(db: D1Database, webhookUrl: string, alertKey: string, title: string, body: string): Promise<void> {
+  const now = nowIso();
+  const existing = await db.prepare("select last_sent_at from system_alert_state where alert_key=?").bind(alertKey).first<{ last_sent_at: string | null }>();
+  if (existing?.last_sent_at && Date.now() - Date.parse(existing.last_sent_at) < SYSTEM_ALERT_COOLDOWN_SECONDS * 1000) return;
+
+  await db
+    .prepare(
+      `insert into system_alert_state(alert_key,last_sent_at,failure_count,updated_at)
+       values(?,?,0,?)
+       on conflict(alert_key) do update set last_sent_at=excluded.last_sent_at, updated_at=excluded.updated_at`,
+    )
+    .bind(alertKey, now, now)
+    .run();
+
+  try {
+    const barkRequest = buildBarkSystemRequest(webhookUrl, title, body);
+    const response = barkRequest
+      ? await fetch(barkRequest.url, barkRequest.init)
+      : await fetch(webhookUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title, body, occurred_at: now }),
+        });
+    if (!response.ok) {
+      console.error("server_error", {
+        time: nowIso(),
+        request_id: "background",
+        path: "system_alert",
+        status_code: response.status,
+        error_type: "system_alert_failed",
+      });
+    }
+  } catch {
+    console.error("server_error", {
+      time: nowIso(),
+      request_id: "background",
+      path: "system_alert",
+      status_code: 502,
+      error_type: "system_alert_failed",
     });
   }
+}
+
+async function recordNotificationFailure(db: D1Database, webhookUrl: string, errorType: string): Promise<void> {
+  const row = await db
+    .prepare(
+      `insert into system_alert_state(alert_key,last_sent_at,failure_count,updated_at)
+       values('bark_delivery_failure',null,1,?)
+       on conflict(alert_key) do update set failure_count=failure_count+1, updated_at=excluded.updated_at
+       returning failure_count`,
+    )
+    .bind(nowIso())
+    .first<{ failure_count: number | string }>();
+  if (Number(row?.failure_count || 0) >= 3) {
+    await sendSystemAlert(db, webhookUrl, "bark_delivery_failure", "IDVexa Bark 推送连续失败", `通知系统连续失败，请检查 Bark 配置。\n错误类型：${safeErrorType(errorType)}`);
+  }
+}
+
+async function resetNotificationFailure(db: D1Database): Promise<void> {
+  await db.prepare("update system_alert_state set failure_count=0, updated_at=? where alert_key='bark_delivery_failure'").bind(nowIso()).run();
 }
 
 function buildBarkRequest(
@@ -424,6 +545,72 @@ function buildBarkRequest(
   } catch {
     return null;
   }
+}
+
+function buildBarkSystemRequest(webhookUrl: string, title: string, body: string): { url: string; init: RequestInit } | null {
+  try {
+    const original = new URL(webhookUrl);
+    if (original.hostname !== "api.day.app") return null;
+    const deviceKey = original.pathname.split("/").filter(Boolean)[0];
+    if (!deviceKey) return null;
+    const barkUrl = new URL(`/${encodeURIComponent(deviceKey)}/${encodeURIComponent(title)}/${encodeURIComponent(body)}`, original.origin);
+    original.searchParams.forEach((value, key) => {
+      barkUrl.searchParams.set(key, value);
+    });
+    return { url: barkUrl.toString(), init: { method: "GET" } };
+  } catch {
+    return null;
+  }
+}
+
+async function checkSystemStatus(c: any) {
+  const now = nowIso();
+  let d1Status: "ok" | "error" = "ok";
+  try {
+    await c.env.DB.prepare("select 1 as ok").first();
+  } catch {
+    d1Status = "error";
+  }
+
+  const webhookConfigured = Boolean(text(c.env.NOTIFY_WEBHOOK_URL));
+  const recentFailed = (await c.env.DB
+    .prepare("select count(*) as count from notification_webhook_deliveries where status='failed' and created_at >= datetime('now','-24 hours')")
+    .first()
+    .catch(() => ({ count: 0 }))) as { count: number | string } | null;
+  const alertState = (await c.env.DB
+    .prepare("select failure_count, last_sent_at from system_alert_state where alert_key='bark_delivery_failure'")
+    .first()
+    .catch(() => null)) as { failure_count: number | string; last_sent_at: string | null } | null;
+  const errors = (await c.env.DB
+    .prepare(
+      `select
+        sum(case when created_at >= datetime('now','-1 hour') then 1 else 0 end) as last_hour,
+        count(*) as last_24h
+       from system_error_logs
+       where created_at >= datetime('now','-24 hours')`,
+    )
+    .first()
+    .catch(() => ({ last_hour: 0, last_24h: 0 }))) as { last_hour: number | string | null; last_24h: number | string | null } | null;
+  const consecutiveFailures = Number(alertState?.failure_count || 0);
+
+  return {
+    version: APP_VERSION,
+    checked_at: now,
+    worker: { status: "ok", version: APP_VERSION },
+    d1: { status: d1Status },
+    notifications: {
+      status: webhookConfigured ? (consecutiveFailures >= 3 ? "degraded" : "ok") : "disabled",
+      provider: webhookConfigured ? "bark_or_webhook" : "not_configured",
+      configured: webhookConfigured,
+      recent_failed_count: Number(recentFailed?.count || 0),
+      consecutive_failed_count: consecutiveFailures,
+      last_alert_at: alertState?.last_sent_at || null,
+    },
+    recent_errors: {
+      last_hour: Number(errors?.last_hour || 0),
+      last_24h: Number(errors?.last_24h || 0),
+    },
+  };
 }
 
 function progressTextFromOrder(order: { status: OrderStatus; customer_message: string | null }): string {
@@ -543,6 +730,7 @@ app.get("/", (c) => renderAsset(c, "/index.html"));
 app.get("/order", (c) => renderAsset(c, "/order.html"));
 app.get("/privacy", (c) => renderAsset(c, "/privacy.html"));
 app.get("/terms", (c) => renderAsset(c, "/terms.html"));
+app.get("/healthz", async (c) => ok(c, await checkSystemStatus(c)));
 app.get("/admin/login", (c) => renderAsset(c, "/admin_login.html"));
 app.get("/admin", async (c) => {
   if (!(await checkAdminSession(c))) return c.redirect("/admin/login");
@@ -557,7 +745,8 @@ app.use("/api/*", async (c, next) => {
   try {
     await next();
   } catch (err) {
-    logServerError("api_server_error", err);
+    await recordSanitizedError(c, 500, "api_server_error");
+    logServerError("api_server_error", err, { request_id: getRequestId(c), path: new URL(c.req.url).pathname, status_code: 500 });
     return fail(c, 500, "server_error", "服务器异常，请稍后重试");
   }
 });
@@ -823,6 +1012,13 @@ app.get("/api/admin/notifications", async (c) => {
     high_priority_count: highPriorityCount,
     items: notifications,
   });
+});
+
+app.get("/api/admin/system-status", async (c) => ok(c, await checkSystemStatus(c)));
+
+app.post("/api/admin/system-status/test-error", async (c) => {
+  await recordSanitizedError(c, 500, "monitoring_test_error");
+  return fail(c, 500, "monitoring_test_error", "监控测试错误已记录");
 });
 
 app.get("/api/admin/orders", async (c) => {
