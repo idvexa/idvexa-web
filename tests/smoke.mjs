@@ -240,9 +240,16 @@ async function main() {
       adminPageWithSession.text.includes("待确认付款") &&
       adminPageWithSession.text.includes("今日已付款金额") &&
       adminPageWithSession.text.includes('data-payment-status="pending_confirmation"') &&
+      adminPageWithSession.text.includes("复制手机号") &&
+      adminPageWithSession.text.includes("复制邮箱") &&
+      adminPageWithSession.text.includes("常用快捷文案") &&
+      adminPageWithSession.text.includes("标记处理中") &&
+      adminPageWithSession.text.includes("确认已付款") &&
+      adminPageWithSession.text.includes("标记完成") &&
+      adminPageWithSession.text.includes("标记异常") &&
       adminPageWithSession.text.includes("未处理通知") &&
       adminPageWithSession.text.includes("处理备注");
-    log("后台支持运营首页、快速筛选、通知和处理备注", adminStatusUiPass);
+    log("后台支持运营首页、复制、快捷操作、通知和处理备注", adminStatusUiPass);
     ok = ok && adminStatusUiPass;
 
     const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);

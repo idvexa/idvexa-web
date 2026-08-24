@@ -174,6 +174,29 @@
         return `¥${amount.toFixed(1).replace(/\.0$/, "")}`;
       }
 
+      async function copyText(value, label) {
+        const text = String(value || "").trim();
+        if (!text || text === "未单独填写") {
+          alert(`${label}未填写，无法复制。`);
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(text);
+          alert(`${label}已复制。`);
+        } catch {
+          const input = document.createElement("textarea");
+          input.value = text;
+          input.setAttribute("readonly", "readonly");
+          input.style.position = "fixed";
+          input.style.opacity = "0";
+          document.body.appendChild(input);
+          input.select();
+          document.execCommand("copy");
+          input.remove();
+          alert(`${label}已复制。`);
+        }
+      }
+
       function renderTimelineItems(items) {
         if (!items || !items.length) return "<p>暂无记录</p>";
         return `<ul>${items.map((item) => `<li>${esc(new Date(item.at).toLocaleString())} ${esc(item.message)}</li>`).join("")}</ul>`;
@@ -311,9 +334,26 @@
           ${!order.phone && !order.email ? `<p><strong>原联系方式：</strong>${esc(order.contact_type)} / ${esc(order.contact_value)}</p>` : ""}
 
           <h4>处理备注</h4>
+          <div class="note-presets" aria-label="常用快捷文案">
+            <button class="filter-chip" type="button" data-note="订单已开始处理，工作人员正在为您跟进。">已开始处理</button>
+            <button class="filter-chip" type="button" data-note="已收到付款提交，正在人工确认到账情况。">付款确认中</button>
+            <button class="filter-chip" type="button" data-note="订单处理已完成，如有问题可继续联系工作人员。">处理完成</button>
+            <button class="filter-chip" type="button" data-note="订单处理遇到异常，工作人员会人工跟进并尽快反馈。">异常跟进</button>
+          </div>
           <textarea id="customer_message" rows="3" placeholder="填写处理备注，用户查询页可见">${order.customer_message || ""}</textarea>
           <h4>内部备注</h4>
           <textarea id="internal_notes" rows="3" placeholder="内部使用">${order.internal_notes || ""}</textarea>
+
+          <section class="quick-action-panel">
+            <h4>快捷操作</h4>
+            <p>用于高频处理动作；下方完整状态选择仍保留，可继续精细调整。</p>
+            <div class="quick-action-grid">
+              <button class="btn secondary" id="quick-processing" type="button">标记处理中</button>
+              <button class="btn secondary" id="quick-paid" type="button">确认已付款</button>
+              <button class="btn secondary" id="quick-completed" type="button">标记完成</button>
+              <button class="btn secondary danger" id="quick-exception" type="button">标记异常</button>
+            </div>
+          </section>
 
           <label>付款状态
             <select id="payment_status">
@@ -428,8 +468,15 @@
           });
         }
 
-        document.getElementById("save-btn").addEventListener("click", async () => {
-          const payload = {
+        document.querySelectorAll("#detail [data-note]").forEach((button) => {
+          button.addEventListener("click", () => {
+            document.getElementById("customer_message").value = button.dataset.note || "";
+            document.getElementById("customer_message").focus();
+          });
+        });
+
+        function detailPayload(overrides = {}) {
+          return {
             status: document.getElementById("next-status").value,
             customer_message: document.getElementById("customer_message").value,
             payment_status: document.getElementById("payment_status").value,
@@ -437,7 +484,11 @@
             current_step: document.getElementById("current_step").value,
             automation_status: document.getElementById("automation_status").value,
             needs_human: document.getElementById("needs_human").value === "true",
+            ...overrides,
           };
+        }
+
+        async function saveDetailPayload(payload) {
           await api(`/api/admin/orders/${id}`, {
             method: "PATCH",
             headers: { "content-type": "application/json" },
@@ -447,6 +498,48 @@
           await loadNotifications();
           await loadOrders();
           await renderDetail(id);
+        }
+
+        async function runQuickAction(successText, overrides) {
+          await saveDetailPayload(detailPayload(overrides));
+          alert(successText);
+        }
+
+        document.getElementById("quick-processing").addEventListener("click", () =>
+          runQuickAction("已标记为处理中", {
+            status: "in_progress",
+            current_step: "处理中",
+            needs_human: false,
+            customer_message: document.getElementById("customer_message").value || "订单已开始处理，工作人员正在为您跟进。",
+          }),
+        );
+        document.getElementById("quick-paid").addEventListener("click", () =>
+          runQuickAction("已确认付款", {
+            payment_status: "paid",
+            customer_message: document.getElementById("customer_message").value || "付款已确认，订单会继续处理。",
+          }),
+        );
+        document.getElementById("quick-completed").addEventListener("click", () =>
+          runQuickAction("已标记为完成", {
+            status: "completed",
+            current_step: "处理完成",
+            automation_status: "completed",
+            needs_human: false,
+            customer_message: document.getElementById("customer_message").value || "订单处理已完成，如有问题可继续联系工作人员。",
+          }),
+        );
+        document.getElementById("quick-exception").addEventListener("click", () =>
+          runQuickAction("已标记为异常", {
+            status: "needs_human",
+            current_step: "异常",
+            automation_status: "needs_human",
+            needs_human: true,
+            customer_message: document.getElementById("customer_message").value || "订单处理遇到异常，工作人员会人工跟进并尽快反馈。",
+          }),
+        );
+
+        document.getElementById("save-btn").addEventListener("click", async () => {
+          await saveDetailPayload(detailPayload());
           alert("保存成功");
         });
       }
@@ -497,12 +590,20 @@
                 <span>${esc(statusMap[item.status] || item.status)} · 付款：${esc(item.payment_status_text || paymentStatusMap[item.payment_status] || "待付款")} · ${esc(item.payment_provider_text || paymentProviderMap[item.payment_provider] || "未选方式")}</span>
               </div>
               <div><strong>${esc(item.service_type)}</strong><span>${esc(item.target_region || "地区未填写")} · ¥${esc(item.amount ?? 29.9)}</span></div>
-              <div><span>手机：${esc(item.phone || "未单独填写")}</span><span>邮箱：${esc(item.email || "未单独填写")}</span></div>
+              <div class="contact-actions">
+                <span>手机：${esc(item.phone || "未单独填写")}</span>
+                <button class="copy-btn" type="button" data-copy-label="手机号" data-copy-value="${esc(item.phone || "")}">复制手机号</button>
+                <span>邮箱：${esc(item.email || "未单独填写")}</span>
+                <button class="copy-btn" type="button" data-copy-label="邮箱" data-copy-value="${esc(item.email || "")}">复制邮箱</button>
+              </div>
               <div><span>${esc(new Date(item.updated_at).toLocaleString())}</span><button class="btn" data-id="${item.id}">查看</button></div>
             </div>`,
           )
           .join("");
         document.getElementById("order-list").innerHTML = rows;
+        document.querySelectorAll("#order-list [data-copy-value]").forEach((btn) => {
+          btn.addEventListener("click", () => copyText(btn.dataset.copyValue, btn.dataset.copyLabel || "内容"));
+        });
         document.querySelectorAll("#order-list button[data-id]").forEach((btn) => {
           btn.addEventListener("click", () => renderDetail(Number(btn.dataset.id)));
         });

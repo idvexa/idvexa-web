@@ -298,6 +298,52 @@ body {
   flex: 1;
 }
 
+.contact-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 8px;
+  align-items: center;
+}
+
+.copy-btn {
+  border: 1px solid #b9cae4;
+  border-radius: 8px;
+  background: #f8fbff;
+  color: var(--primary);
+  padding: 6px 9px;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.quick-action-panel {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #cfe0f7;
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.quick-action-panel h4,
+.quick-action-panel p {
+  margin-top: 0;
+}
+
+.quick-action-panel p {
+  color: var(--muted);
+}
+
+.quick-action-grid,
+.note-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.note-presets {
+  margin: 8px 0;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -319,6 +365,10 @@ body {
 
 .btn.secondary {
   background: #2a5fa5;
+}
+
+.btn.danger {
+  background: #b42318;
 }
 
 .btn.secondary[aria-disabled="true"] {
@@ -484,8 +534,22 @@ details summary {
 
   .admin-filters input,
   .admin-filters select,
-  .admin-filters .btn {
+  .admin-filters .btn,
+  .quick-action-grid .btn {
     width: 100%;
+  }
+
+  .contact-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .copy-btn {
+    width: 100%;
+    padding: 9px 10px;
+  }
+
+  .note-presets .filter-chip {
+    flex: 1 1 calc(50% - 8px);
   }
 
   .quick-filters {
