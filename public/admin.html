@@ -161,6 +161,7 @@
       }
 
       let lastNeedsHumanCount = 0;
+      let activeDetailId = null;
 
       function esc(value) {
         return String(value ?? "")
@@ -290,6 +291,7 @@
       }
 
       async function renderDetail(id) {
+        activeDetailId = id;
         const data = await api(`/api/admin/orders/${id}`);
         const order = data.order;
         const timeline = data.timeline;
@@ -501,85 +503,102 @@
           });
         });
 
-        function detailPayload(overrides = {}) {
-          return {
-            status: document.getElementById("next-status").value,
-            customer_message: document.getElementById("customer_message").value,
-            payment_status: document.getElementById("payment_status").value,
+      }
+
+      function currentDetailPayload(overrides = {}) {
+        return {
+          status: document.getElementById("next-status").value,
+          customer_message: document.getElementById("customer_message").value,
+          payment_status: document.getElementById("payment_status").value,
+          internal_notes: document.getElementById("internal_notes").value,
+          current_step: document.getElementById("current_step").value,
+          automation_status: document.getElementById("automation_status").value,
+          needs_human: document.getElementById("needs_human").value === "true",
+          ...overrides,
+        };
+      }
+
+      async function saveCurrentDetailPayload(payload) {
+        if (!activeDetailId) throw new Error("请先打开订单详情");
+        await api(`/api/admin/orders/${activeDetailId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        await loadSummary();
+        await loadNotifications();
+        await loadOrders();
+        await renderDetail(activeDetailId);
+      }
+
+      async function runCurrentQuickAction(successText, overrides) {
+        try {
+          await saveCurrentDetailPayload({
             internal_notes: document.getElementById("internal_notes").value,
-            current_step: document.getElementById("current_step").value,
-            automation_status: document.getElementById("automation_status").value,
-            needs_human: document.getElementById("needs_human").value === "true",
             ...overrides,
-          };
-        }
-
-        async function saveDetailPayload(payload) {
-          await api(`/api/admin/orders/${id}`, {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(payload),
           });
-          await loadSummary();
-          await loadNotifications();
-          await loadOrders();
-          await renderDetail(id);
+          showToast(successText);
+        } catch (error) {
+          showToast(`操作失败：${error.message || "请求失败"}`, "error");
         }
+      }
 
-        async function runQuickAction(successText, overrides) {
+      document.addEventListener("click", async (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+
+        if (target.closest("#save-btn")) {
+          event.preventDefault();
           try {
-            await saveDetailPayload({
-              internal_notes: document.getElementById("internal_notes").value,
-              ...overrides,
-            });
-            showToast(successText);
+            await saveCurrentDetailPayload(currentDetailPayload());
+            showToast("保存成功");
           } catch (error) {
-            showToast(`操作失败：${error.message || "请求失败"}`, "error");
+            showToast(`保存失败：${error.message || "请求失败"}`, "error");
           }
+          return;
         }
 
-        document.getElementById("quick-processing").addEventListener("click", () =>
-          runQuickAction("已标记为处理中", {
+        const quickButton = target.closest("#quick-processing,#quick-paid,#quick-completed,#quick-exception");
+        if (!quickButton) return;
+        event.preventDefault();
+
+        if (quickButton.id === "quick-processing") {
+          await runCurrentQuickAction("已标记为处理中", {
             status: "in_progress",
             current_step: "处理中",
             needs_human: false,
             customer_message: document.getElementById("customer_message").value || "订单已开始处理，工作人员正在为您跟进。",
-          }),
-        );
-        document.getElementById("quick-paid").addEventListener("click", () =>
-          runQuickAction("已确认付款", {
+          });
+          return;
+        }
+
+        if (quickButton.id === "quick-paid") {
+          await runCurrentQuickAction("已确认付款", {
             payment_status: "paid",
             customer_message: document.getElementById("customer_message").value || "付款已确认，订单会继续处理。",
-          }),
-        );
-        document.getElementById("quick-completed").addEventListener("click", () =>
-          runQuickAction("已标记为完成", {
+          });
+          return;
+        }
+
+        if (quickButton.id === "quick-completed") {
+          await runCurrentQuickAction("已标记为完成", {
             status: "completed",
             current_step: "处理完成",
             automation_status: "completed",
             needs_human: false,
             customer_message: document.getElementById("customer_message").value || "订单处理已完成，如有问题可继续联系工作人员。",
-          }),
-        );
-        document.getElementById("quick-exception").addEventListener("click", () =>
-          runQuickAction("已标记为异常", {
-            status: "needs_human",
-            current_step: "异常",
-            automation_status: "needs_human",
-            needs_human: true,
-            customer_message: document.getElementById("customer_message").value || "订单处理遇到异常，工作人员会人工跟进并尽快反馈。",
-          }),
-        );
+          });
+          return;
+        }
 
-        document.getElementById("save-btn").addEventListener("click", async () => {
-          try {
-            await saveDetailPayload(detailPayload());
-            showToast("保存成功");
-          } catch (error) {
-            showToast(`保存失败：${error.message || "请求失败"}`, "error");
-          }
+        await runCurrentQuickAction("已标记为异常", {
+          status: "needs_human",
+          current_step: "异常",
+          automation_status: "needs_human",
+          needs_human: true,
+          customer_message: document.getElementById("customer_message").value || "订单处理遇到异常，工作人员会人工跟进并尽快反馈。",
         });
-      }
+      });
 
       function updateFilterButtons() {
         const status = document.getElementById("status").value;
