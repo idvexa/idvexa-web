@@ -21,6 +21,13 @@ export const PAYMENT_STATUSES = [
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
+export const PAYMENT_PROVIDERS = [
+  "alipay",
+  "wechat",
+] as const;
+
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
+
 export const AUTOMATION_JOB_STATUSES = [
   "queued",
   "claimed",
@@ -95,6 +102,11 @@ export const paymentStatusLabel: Record<PaymentStatus, string> = {
   refunded: "已退款",
 };
 
+export const paymentProviderLabel: Record<PaymentProvider, string> = {
+  alipay: "支付宝",
+  wechat: "微信支付",
+};
+
 export function getAutomationStatusLabel(status: string): string {
   return automationStatusLabel[status] || "执行中";
 }
@@ -111,12 +123,21 @@ export function getPaymentStatusLabel(status: string | null | undefined): string
   return paymentStatusLabel[(status || "unpaid") as PaymentStatus] || "待付款";
 }
 
+export function getPaymentProviderLabel(provider: string | null | undefined): string | null {
+  if (!provider) return null;
+  return paymentProviderLabel[provider as PaymentProvider] || null;
+}
+
 export function isValidAutomationJobStatus(status: string): status is AutomationJobStatus {
   return AUTOMATION_JOB_STATUSES.includes(status as AutomationJobStatus);
 }
 
 export function isValidPaymentStatus(status: string): status is PaymentStatus {
   return PAYMENT_STATUSES.includes(status as PaymentStatus);
+}
+
+export function isValidPaymentProvider(provider: string): provider is PaymentProvider {
+  return PAYMENT_PROVIDERS.includes(provider as PaymentProvider);
 }
 
 export function isAutomationEligibleService(serviceType: string): boolean {
@@ -175,7 +196,7 @@ export interface OrderRecord {
   completed_at: string | null;
   amount: number | null;
   payment_status: PaymentStatus | null;
-  payment_provider: string | null;
+  payment_provider: PaymentProvider | null;
   internal_notes: string | null;
   automation_eligible: number;
   automation_test: number;

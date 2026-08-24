@@ -31,14 +31,17 @@ import { generateLookupHash, nowIso } from "./lib/crypto";
 import {
   getAutomationStatusLabel,
   getOrderProgressLabel,
+  getPaymentProviderLabel,
   getPaymentStatusLabel,
   getStatusLabel,
   SERVICE_PRICE_CNY,
   SERVICE_TYPES,
   isValidPaymentStatus,
+  isValidPaymentProvider,
   type CreateOrderInput,
   type OrderStatus,
   type PaymentStatus,
+  type PaymentProvider,
 } from "./types";
 
 interface Bindings {
@@ -90,6 +93,10 @@ function statusText(status: string) {
 
 function paymentStatusText(status: string | null | undefined) {
   return getPaymentStatusLabel(status);
+}
+
+function paymentProviderText(provider: string | null | undefined) {
+  return getPaymentProviderLabel(provider);
 }
 
 function paymentConfig(c: any) {
@@ -271,9 +278,11 @@ app.post("/api/orders", async (c) => {
       currency: "CNY",
       status: "pending",
       status_text: statusText("pending"),
-      payment_status: "unpaid",
-      payment_status_text: paymentStatusText("unpaid"),
-      ...paymentConfig(c),
+    payment_status: "unpaid",
+    payment_status_text: paymentStatusText("unpaid"),
+    payment_provider: null,
+    payment_provider_text: null,
+    ...paymentConfig(c),
     });
   } catch (error) {
     console.error(error);
@@ -301,6 +310,8 @@ app.get("/api/orders/lookup", async (c) => {
     status_text: statusText(order.status),
     payment_status: order.payment_status || "unpaid",
     payment_status_text: paymentStatusText(order.payment_status),
+    payment_provider: order.payment_provider || null,
+    payment_provider_text: paymentProviderText(order.payment_provider),
     ...paymentConfig(c),
     created_at: order.created_at,
     updated_at: order.updated_at,
@@ -317,7 +328,9 @@ app.post("/api/orders/payment-submitted", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const orderNumber = text(body.order_number);
   const lookupCode = text(body.lookup_code);
+  const paymentProvider = text(body.payment_provider);
   if (!orderNumber || !lookupCode) return fail(c, 400, "bad_request", "请填写订单号与查询码");
+  if (!isValidPaymentProvider(paymentProvider)) return fail(c, 400, "bad_request", "请选择支付宝或微信支付");
 
   const hash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
   const order = await getOrderByNumberAndLookup(c.env.DB, orderNumber, hash);
@@ -326,7 +339,10 @@ app.post("/api/orders/payment-submitted", async (c) => {
     return fail(c, 409, "payment_already_submitted", "当前付款状态不是待付款，请勿重复提交");
   }
 
-  const updated = await updateOrder(c.env.DB, order.id, { payment_status: "pending_confirmation" });
+  const updated = await updateOrder(c.env.DB, order.id, {
+    payment_status: "pending_confirmation",
+    payment_provider: paymentProvider,
+  });
   return ok(c, {
     order_number: updated.order_number,
     amount: updated.amount ?? SERVICE_PRICE_CNY,
@@ -334,6 +350,8 @@ app.post("/api/orders/payment-submitted", async (c) => {
     currency: "CNY",
     payment_status: updated.payment_status || "pending_confirmation",
     payment_status_text: paymentStatusText(updated.payment_status),
+    payment_provider: updated.payment_provider || null,
+    payment_provider_text: paymentProviderText(updated.payment_provider),
     updated_at: updated.updated_at,
   });
 });
@@ -426,6 +444,8 @@ app.get("/api/admin/orders", async (c) => {
       amount: item.amount,
       payment_status: item.payment_status || "unpaid",
       payment_status_text: paymentStatusText(item.payment_status),
+      payment_provider: item.payment_provider || null,
+      payment_provider_text: paymentProviderText(item.payment_provider),
       status: item.status,
       status_text: statusText(item.status),
       created_at: item.created_at,
@@ -448,6 +468,8 @@ app.get("/api/admin/orders/:id", async (c) => {
       status_text: statusText(order.status),
       payment_status: order.payment_status || "unpaid",
       payment_status_text: paymentStatusText(order.payment_status),
+      payment_provider: order.payment_provider || null,
+      payment_provider_text: paymentProviderText(order.payment_provider),
       automation_status_text: getAutomationStatusLabel(order.automation_status || ""),
       current_step_text: order.current_step || statusText(order.status),
       needs_human_text: order.needs_human ? "是" : "否",
@@ -481,6 +503,7 @@ app.patch("/api/admin/orders/:id", async (c) => {
     status?: OrderStatus;
     customer_message?: string;
     payment_status?: PaymentStatus;
+    payment_provider?: PaymentProvider | null;
     internal_notes?: string;
     automation_status?: string;
     current_step?: string;
@@ -499,6 +522,11 @@ app.patch("/api/admin/orders/:id", async (c) => {
     if (!isValidPaymentStatus(paymentStatus)) return fail(c, 400, "bad_request", "付款状态非法");
     payload.payment_status = paymentStatus;
   }
+  if (typeof body.payment_provider === "string") {
+    const provider = text(body.payment_provider);
+    if (!isValidPaymentProvider(provider)) return fail(c, 400, "bad_request", "付款方式非法");
+    payload.payment_provider = provider;
+  }
   if (typeof body.internal_notes === "string") payload.internal_notes = text(body.internal_notes);
   if (typeof body.automation_status === "string") payload.automation_status = text(body.automation_status);
   if (typeof body.current_step === "string") payload.current_step = text(body.current_step);
@@ -515,6 +543,8 @@ app.patch("/api/admin/orders/:id", async (c) => {
     status_text: statusText(updated.status),
     payment_status: updated.payment_status || "unpaid",
     payment_status_text: paymentStatusText(updated.payment_status),
+    payment_provider: updated.payment_provider || null,
+    payment_provider_text: paymentProviderText(updated.payment_provider),
     updated_at: updated.updated_at,
   });
 });

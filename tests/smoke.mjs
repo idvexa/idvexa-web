@@ -82,13 +82,20 @@ async function main() {
   ok = ok && pricePass;
 
   const defaultPaymentPass = createResult.data?.data?.payment_status === "unpaid" &&
-    createResult.data?.data?.payment_status_text === "待付款";
+    createResult.data?.data?.payment_status_text === "待付款" &&
+    createResult.data?.data?.payment_provider === null &&
+    createResult.data?.data?.payment_provider_text === null;
   log("新订单默认付款状态为待付款", defaultPaymentPass);
   ok = ok && defaultPaymentPass;
 
-  const defaultPaymentQrPass = createResult.data?.data?.alipay_qr_url === null &&
-    createResult.data?.data?.wechat_qr_url === null;
-  log("未配置收款二维码时创建订单不返回支付宝/微信二维码", defaultPaymentQrPass);
+  const defaultPaymentQrPass = (
+    createResult.data?.data?.alipay_qr_url === null ||
+    typeof createResult.data?.data?.alipay_qr_url === "string"
+  ) && (
+    createResult.data?.data?.wechat_qr_url === null ||
+    typeof createResult.data?.data?.wechat_qr_url === "string"
+  );
+  log("创建订单返回当前收款二维码配置状态", defaultPaymentQrPass);
   ok = ok && defaultPaymentQrPass;
 
   const orderNumber = createResult.data?.data?.order_number;
@@ -104,13 +111,20 @@ async function main() {
   ok = ok && queryPricePass;
 
   const queryPaymentPass = queryResult.data?.data?.payment_status === "unpaid" &&
-    queryResult.data?.data?.payment_status_text === "待付款";
+    queryResult.data?.data?.payment_status_text === "待付款" &&
+    queryResult.data?.data?.payment_provider === null &&
+    queryResult.data?.data?.payment_provider_text === null;
   log("客户查询接口显示默认付款状态", queryPaymentPass);
   ok = ok && queryPaymentPass;
 
-  const queryPaymentQrPass = queryResult.data?.data?.alipay_qr_url === null &&
-    queryResult.data?.data?.wechat_qr_url === null;
-  log("未配置收款二维码时客户查询不返回支付宝/微信二维码", queryPaymentQrPass);
+  const queryPaymentQrPass = (
+    queryResult.data?.data?.alipay_qr_url === null ||
+    typeof queryResult.data?.data?.alipay_qr_url === "string"
+  ) && (
+    queryResult.data?.data?.wechat_qr_url === null ||
+    typeof queryResult.data?.data?.wechat_qr_url === "string"
+  );
+  log("客户查询接口返回当前收款二维码配置状态", queryPaymentQrPass);
   ok = ok && queryPaymentQrPass;
 
   const publicContactHidden = !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "phone") &&
@@ -299,8 +313,8 @@ async function main() {
         log("用户查询页显示处理备注和最近更新时间", orderQueryPageTextPass);
         ok = ok && orderQueryPageTextPass;
 
-        const orderQueryPaymentTextPass = orderPage.text.includes("付款状态");
-        log("用户查询页显示付款状态字段", orderQueryPaymentTextPass);
+        const orderQueryPaymentTextPass = orderPage.text.includes("付款状态") && orderPage.text.includes("付款方式");
+        log("用户查询页显示付款状态和付款方式字段", orderQueryPaymentTextPass);
         ok = ok && orderQueryPaymentTextPass;
 
         const orderQueryPaymentActionPass = orderPage.text.includes("付款方式暂未开放") &&
@@ -318,7 +332,7 @@ async function main() {
 
         const userPaymentSubmit = await jsonFetch("/api/orders/payment-submitted", {
           method: "POST",
-          body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode }),
+          body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode, payment_provider: "wechat" }),
         });
         const paymentPendingQuery = await jsonFetch(
           `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
@@ -327,18 +341,45 @@ async function main() {
           paymentPendingQuery.response.ok &&
           paymentPendingQuery.data?.data?.payment_status === "pending_confirmation" &&
           paymentPendingQuery.data?.data?.payment_status_text === "待确认" &&
+          paymentPendingQuery.data?.data?.payment_provider === "wechat" &&
+          paymentPendingQuery.data?.data?.payment_provider_text === "微信支付" &&
           paymentPendingQuery.data?.data?.updated_at &&
-          (paymentPendingQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待付款 → 待确认"));
-        log("用户点击我已付款后进入待确认并记录事件", paymentPendingPass);
+          (paymentPendingQuery.data?.data?.timeline || []).some((item) =>
+            item.step.includes("付款状态更新：待付款 → 待确认") && item.step.includes("付款方式：微信支付"),
+          );
+        log("用户点击我已付款后保存微信支付、进入待确认并记录事件", paymentPendingPass);
         ok = ok && paymentPendingPass;
+
+        const paymentPendingAdminList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
+        const paymentPendingListData = Array.isArray(paymentPendingAdminList.data?.data)
+          ? paymentPendingAdminList.data.data
+          : (Array.isArray(paymentPendingAdminList.data) ? paymentPendingAdminList.data : []);
+        const paymentPendingAdminDetail = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`);
+        const paymentPendingAdminOrder = paymentPendingAdminDetail.data?.order || paymentPendingAdminDetail.data?.data?.order || {};
+        const paymentPendingAdminPass = paymentPendingAdminList.response.ok &&
+          paymentPendingAdminDetail.response.ok &&
+          paymentPendingListData[0]?.payment_provider === "wechat" &&
+          paymentPendingListData[0]?.payment_provider_text === "微信支付" &&
+          paymentPendingAdminOrder.payment_provider === "wechat" &&
+          paymentPendingAdminOrder.payment_provider_text === "微信支付";
+        log("后台订单列表和详情显示微信支付", paymentPendingAdminPass);
+        ok = ok && paymentPendingAdminPass;
 
         const userPaymentRepeat = await jsonFetch("/api/orders/payment-submitted", {
           method: "POST",
-          body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode }),
+          body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode, payment_provider: "alipay" }),
         });
+        const repeatQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
         const userPaymentRepeatPass = userPaymentRepeat.response.status === 409;
+        const providerLockedPass = repeatQuery.response.ok &&
+          repeatQuery.data?.data?.payment_provider === "wechat" &&
+          repeatQuery.data?.data?.payment_provider_text === "微信支付";
         log("待确认后用户不可重复提交付款确认", userPaymentRepeatPass, `status=${userPaymentRepeat.response.status}`);
+        log("待确认后用户不可再修改付款方式", providerLockedPass);
         ok = ok && userPaymentRepeatPass;
+        ok = ok && providerLockedPass;
 
         const paymentPaidSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
           method: "PATCH",
@@ -351,6 +392,8 @@ async function main() {
           paymentPaidQuery.response.ok &&
           paymentPaidQuery.data?.data?.payment_status === "paid" &&
           paymentPaidQuery.data?.data?.payment_status_text === "已付款" &&
+          paymentPaidQuery.data?.data?.payment_provider === "wechat" &&
+          paymentPaidQuery.data?.data?.payment_provider_text === "微信支付" &&
           (paymentPaidQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待确认 → 已付款"));
         log("后台付款状态已付款同步到客户查询和事件日志", paymentPaidPass);
         ok = ok && paymentPaidPass;

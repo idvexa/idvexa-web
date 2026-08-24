@@ -191,6 +191,7 @@
             <h4>付款信息</h4>
             <p>应付金额：¥29.9（29.9 CNY）</p>
             <div class="actions payment-methods">${options}</div>
+            <p>当前选择：<span id="selected-payment-provider-text">${methods[0].label}</span></p>
             <p>请按约定方式完成付款。付款后点击“我已付款”，工作人员会在后台核对并确认。</p>
             ${qrs}
             <button id="submit-payment-btn" class="btn" type="button">我已付款</button>
@@ -203,6 +204,7 @@
         document.querySelectorAll(".payment-method-option").forEach((button) => {
           button.addEventListener("click", () => {
             const selected = button.dataset.paymentMethod;
+            document.getElementById("selected-payment-provider-text").textContent = button.textContent;
             document.querySelectorAll(".payment-method-option").forEach((item) => {
               item.setAttribute("aria-pressed", item.dataset.paymentMethod === selected ? "true" : "false");
             });
@@ -220,12 +222,15 @@
           paidBtn.disabled = true;
           const message = document.getElementById("payment-submit-message");
           message.textContent = "正在提交付款确认...";
+          const selectedMethod = document.querySelector('.payment-method-option[aria-pressed="true"]');
+          const paymentProvider = selectedMethod?.dataset.paymentMethod || "";
           const response = await fetch("/api/orders/payment-submitted", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               order_number: data.order_number,
               lookup_code: data.lookup_code,
+              payment_provider: paymentProvider,
             }),
           }).then((r) => r.json().catch(() => null));
           if (!response?.ok) {
@@ -234,8 +239,14 @@
             return;
           }
           document.getElementById("payment-status-text").textContent = response.data.payment_status_text || "待确认";
+          const providerText = response.data.payment_provider_text || selectedMethod?.textContent || "";
+          const providerTarget = document.getElementById("payment-provider-text");
+          if (providerTarget) providerTarget.textContent = providerText || "已选择";
+          document.querySelectorAll(".payment-method-option").forEach((button) => {
+            button.disabled = true;
+          });
           paidBtn.remove();
-          message.textContent = "已提交付款确认，当前付款状态：待确认。工作人员核对后会更新为已付款。";
+          message.textContent = `已提交付款确认，付款方式：${providerText || "已选择"}，当前付款状态：待确认。工作人员核对后会更新为已付款。`;
         });
       }
 
@@ -300,6 +311,7 @@
           <p>查询码：${json.data.lookup_code}</p>
           <p>应付金额：¥${json.data.price_cny}（${json.data.price_cny} ${json.data.currency}）</p>
           <p>付款状态：<span id="payment-status-text">${json.data.payment_status_text || "待付款"}</span></p>
+          <p>付款方式：<span id="payment-provider-text">${json.data.payment_provider_text || "尚未选择"}</span></p>
           <p>请妥善保存，后续查询订单状态时使用。</p>
           <p>当前状态：${json.data.status_text}</p>
           ${renderPaymentPanel(json.data)}

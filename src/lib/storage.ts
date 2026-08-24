@@ -9,6 +9,7 @@ import {
   ORDER_STATUSES,
   SERVICE_PRICE_CNY,
   getOrderProgressLabel,
+  getPaymentProviderLabel,
   getPaymentStatusLabel,
   getStatusLabel,
   isAutomationEligibleService,
@@ -21,6 +22,7 @@ import {
   type OrderRecord,
   type OrderStatus,
   type PaymentStatus,
+  type PaymentProvider,
   type VisibilityType,
 } from "../types";
 
@@ -272,6 +274,7 @@ export async function updateOrder(
     status?: OrderStatus;
     customer_message?: string;
     payment_status?: PaymentStatus;
+    payment_provider?: PaymentProvider | null;
     automation_status?: string;
     current_step?: string;
     needs_human?: boolean;
@@ -290,6 +293,8 @@ export async function updateOrder(
   const statusChanged = typeof status === "string" && status !== order.status;
   const customerInput = typeof input.customer_message === "string" ? normalizeNotes(input.customer_message) : undefined;
   const paymentStatusInput = typeof input.payment_status === "string" ? input.payment_status : undefined;
+  const paymentProviderInput =
+    typeof input.payment_provider === "string" ? input.payment_provider : input.payment_provider === null ? null : undefined;
   const internalInput = typeof input.internal_notes === "string" ? normalizeNotes(input.internal_notes) : undefined;
   const requestedAutomationInput =
     typeof input.automation_status === "string" ? normalizeText(input.automation_status) : undefined;
@@ -317,6 +322,7 @@ export async function updateOrder(
     status: statusChanged,
     customer_message: typeof finalCustomerMessage !== "undefined" && !isSameValue(finalCustomerMessage, order.customer_message),
     payment_status: typeof paymentStatusInput !== "undefined" && paymentStatusInput !== (order.payment_status || "unpaid"),
+    payment_provider: typeof paymentProviderInput !== "undefined" && !isSameValue(paymentProviderInput, order.payment_provider),
     internal_notes: typeof finalInternalNotes !== "undefined" && !isSameValue(finalInternalNotes, order.internal_notes),
     automation_status: typeof automationInput !== "undefined" && !isSameValue(automationInput, order.automation_status),
     current_step: typeof currentStepInput !== "undefined" && !isSameValue(currentStepInput, order.current_step),
@@ -334,6 +340,7 @@ export async function updateOrder(
     !changed.status &&
     !changed.customer_message &&
     !changed.payment_status &&
+    !changed.payment_provider &&
     !changed.internal_notes &&
     !changed.automation_status &&
     !changed.current_step &&
@@ -372,6 +379,10 @@ export async function updateOrder(
   if (typeof paymentStatusInput !== "undefined") {
     updates.push("payment_status = ?");
     args.push(paymentStatusInput);
+  }
+  if (typeof paymentProviderInput !== "undefined") {
+    updates.push("payment_provider = ?");
+    args.push(paymentProviderInput);
   }
   if (typeof finalInternalNotes !== "undefined") {
     updates.push("internal_notes = ?");
@@ -419,12 +430,16 @@ export async function updateOrder(
   }
 
   if (changed.payment_status && typeof paymentStatusInput !== "undefined") {
+    const providerSuffix =
+      typeof paymentProviderInput !== "undefined" && paymentProviderInput
+        ? `（付款方式：${getPaymentProviderLabel(paymentProviderInput)}）`
+        : "";
     await appendOrderEvent(db, {
       order_id: orderId,
       event_type: "payment_status_update",
       old_status: null,
       new_status: null,
-      message: `付款状态更新：${getPaymentStatusLabel(order.payment_status)} → ${getPaymentStatusLabel(paymentStatusInput)}`,
+      message: `付款状态更新：${getPaymentStatusLabel(order.payment_status)} → ${getPaymentStatusLabel(paymentStatusInput)}${providerSuffix}`,
       visibility: "customer",
       created_at: now,
     });

@@ -80,6 +80,10 @@
         paid: "已付款",
         refunded: "已退款",
       };
+      const paymentProviderMap = {
+        alipay: "支付宝",
+        wechat: "微信支付",
+      };
 
       let lastNeedsHumanCount = 0;
 
@@ -155,6 +159,7 @@
           <p><strong>服务：</strong>${esc(order.service_type)}</p>
           <p><strong>服务价格：</strong>¥${esc(order.amount ?? 29.9)}</p>
           <p><strong>付款状态：</strong>${esc(order.payment_status_text || paymentStatusMap[order.payment_status] || "待付款")}</p>
+          <p><strong>付款方式：</strong>${esc(order.payment_provider_text || paymentProviderMap[order.payment_provider] || "尚未选择")}</p>
           <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
           <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
           <section class="panel">
@@ -364,7 +369,7 @@
             <div class="admin-row">
               <div>
                 <strong>${esc(item.order_number)}</strong>
-                <span>${esc(statusMap[item.status] || item.status)} · 付款：${esc(item.payment_status_text || paymentStatusMap[item.payment_status] || "待付款")}</span>
+                <span>${esc(statusMap[item.status] || item.status)} · 付款：${esc(item.payment_status_text || paymentStatusMap[item.payment_status] || "待付款")} · ${esc(item.payment_provider_text || paymentProviderMap[item.payment_provider] || "未选方式")}</span>
               </div>
               <div><strong>${esc(item.service_type)}</strong><span>${esc(item.target_region || "地区未填写")} · ¥${esc(item.amount ?? 29.9)}</span></div>
               <div><span>手机：${esc(item.phone || "未单独填写")}</span><span>邮箱：${esc(item.email || "未单独填写")}</span></div>
