@@ -18,132 +18,132 @@
     <meta property="og:type" content="website" />
     <link rel="stylesheet" href="/style.css" />
   </head>
-  <body>
-    <div class="page-wrap">
-      <header class="hero">
-        <div class="brand">IDVexa</div>
-        <p class="sub">海外数字服务助手</p>
-        <h1>遇到账号注册、App Store、地区设置或海外应用问题？先描述问题，我们先帮你判断。</h1>
-        <p class="compliance-note">IDVexa 为独立第三方技术服务平台，与 Apple Inc. 无隶属、授权或官方合作关系。</p>
+  <body class="site-user">
+    <div class="site-shell">
+      <header class="user-hero">
+        <nav class="site-nav" aria-label="主导航">
+          <a class="brand-mark" href="/" aria-label="IDVexa 首页">
+            <span>IDVexa</span>
+            <small>海外数字服务助手</small>
+          </a>
+          <a class="nav-link" href="/order">查询订单</a>
+        </nav>
+
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <span class="eyebrow">人工协助 · 先提交后处理</span>
+            <h1>海外账号、App Store 和地区设置问题，交给我们梳理处理。</h1>
+            <p class="hero-lead">
+              选择目标地区，留下手机号和邮箱，提交后后台会生成订单并进入人工审核。全程可用订单号和查询码查看进度。
+            </p>
+            <div class="hero-actions">
+              <a class="btn" href="#order-form">立即提交需求</a>
+              <a class="btn secondary" href="/order">查询我的订单</a>
+            </div>
+            <p class="compliance-note">IDVexa 为独立第三方技术服务平台，与 Apple Inc. 无隶属、授权或官方合作关系。</p>
+          </div>
+
+          <aside class="price-card" aria-label="服务价格">
+            <span>统一服务价</span>
+            <strong>¥29.9</strong>
+            <p>每笔需求固定 29.9 元，提交资料后由工作人员审核处理。</p>
+            <ul>
+              <li>不需要先付款即可提交</li>
+              <li>付款状态和订单状态可查询</li>
+              <li>请勿提交密码或验证码</li>
+            </ul>
+          </aside>
+        </div>
       </header>
 
       <main>
-        <section class="price-banner" aria-label="服务价格">
-          <div>
-            <span class="eyebrow">所有服务统一价格</span>
-            <strong class="price-value">¥29.9</strong>
-          </div>
-          <p>每笔需求统一 29.9 元。先提交资料，工作人员确认后开始办理；本页面暂不收款。</p>
-        </section>
-
-        <section class="grid cards">
-          <article class="card">
-            <h2>海外账户注册协助</h2>
-            <p>梳理注册目标与准备事项，给出可执行的提交清单。</p>
-          </article>
-          <article class="card">
-            <h2>注册失败处理</h2>
-            <p>诊断常见失败原因，给出重试与安全确认建议。</p>
-          </article>
-          <article class="card">
-            <h2>App Store / 应用问题</h2>
-            <p>处理下载、更新、支付、应用安装等常见问题排查。</p>
-          </article>
-          <article class="card">
-            <h2>地区设置问题</h2>
-            <p>协助核验地区与商店设置，降低地域冲突概率。</p>
-          </article>
-          <article class="card">
-            <h2>其他问题</h2>
-            <p>不在常见分类内的海外数字问题，同样可快速提交核查。</p>
-          </article>
-          <article class="card">
-            <h2>问题诊断</h2>
-            <p>提交报错与场景，先拿初步建议，再决定是否交由人工处理。</p>
-          </article>
-        </section>
-
-        <section class="process-panel" aria-labelledby="process-title">
-          <div>
-            <span class="eyebrow">简单三步</span>
-            <h2 id="process-title">用户办理流程</h2>
+        <section class="process-panel user-section" aria-labelledby="process-title">
+          <div class="section-heading">
+            <span class="eyebrow">办理流程</span>
+            <h2 id="process-title">三步完成提交，进度随时查询</h2>
           </div>
           <div class="process-grid">
-            <article><b>01</b><strong>选择服务和地区</strong><span>确认要办理的服务与目标地区。</span></article>
-            <article><b>02</b><strong>填写问题和联系方式</strong><span>留下手机号与邮箱，方便工作人员联系。</span></article>
-            <article><b>03</b><strong>保存订单号和查询码</strong><span>提交后可随时查看处理进度。</span></article>
+            <article><b>01</b><strong>选择服务和目标地区</strong><span>确认要处理的问题类型，以及希望办理的地区。</span></article>
+            <article><b>02</b><strong>填写联系方式和问题</strong><span>手机号、邮箱用于工作人员沟通和进度确认。</span></article>
+            <article><b>03</b><strong>保存订单号与查询码</strong><span>提交成功后可查看付款状态、处理备注和时间线。</span></article>
           </div>
         </section>
 
-        <section class="actions">
-          <a class="btn" href="#order-form">开始诊断</a>
-          <a class="btn secondary" href="/order">查询我的订单</a>
+        <section class="service-strip user-section" aria-label="支持的服务">
+          <span>海外账户注册协助</span>
+          <span>注册失败处理</span>
+          <span>App Store / 应用问题</span>
+          <span>地区设置问题</span>
+          <span>问题诊断</span>
         </section>
 
-        <section class="form-card" id="order-form">
+        <section class="form-card order-entry-card" id="order-form">
           <div class="form-heading">
             <div>
-              <span class="eyebrow">统一服务价 ¥29.9</span>
-              <h3>提交办理需求</h3>
+              <span class="eyebrow">提交办理需求</span>
+              <h3>填写订单信息</h3>
+              <p>信息越完整，工作人员越容易判断下一步处理方式。</p>
             </div>
-            <span class="status-tag">提交后人工审核</span>
+            <span class="price-pill">¥29.9 / 单</span>
           </div>
-          <p class="tip">请勿提交密码、验证码、恢复密钥等敏感信息。</p>
-          <form id="form">
-            <label>
-              服务类型
-              <select name="service_type" required>
-                <option>海外账户注册协助</option>
-                <option>注册失败处理</option>
-                <option>App Store / 应用问题</option>
-                <option>地区设置问题</option>
-                <option>其他问题</option>
-                <option>问题诊断</option>
-              </select>
-            </label>
+          <p class="safe-note">安全提醒：不要提交密码、验证码、恢复密钥等敏感信息。</p>
+          <form id="form" class="stacked-form">
+            <div class="field-grid">
+              <label>
+                服务类型
+                <select name="service_type" required>
+                  <option>海外账户注册协助</option>
+                  <option>注册失败处理</option>
+                  <option>App Store / 应用问题</option>
+                  <option>地区设置问题</option>
+                  <option>其他问题</option>
+                  <option>问题诊断</option>
+                </select>
+              </label>
+              <label>
+                目标地区
+                <select name="target_region" required>
+                  <option value="">请选择目标地区</option>
+                  <option>美国</option>
+                  <option>日本</option>
+                  <option>中国香港</option>
+                  <option>中国台湾</option>
+                  <option>新加坡</option>
+                  <option>加拿大</option>
+                  <option>英国</option>
+                  <option>澳大利亚</option>
+                  <option>欧盟地区</option>
+                  <option>其他地区</option>
+                </select>
+              </label>
+            </div>
             <label>
               使用设备
-              <input name="device_type" required placeholder="iPhone / iPad / 安卓手机 / 电脑" />
-            </label>
-            <label>
-              目标地区
-              <select name="target_region" required>
-                <option value="">请选择目标地区</option>
-                <option>美国</option>
-                <option>日本</option>
-                <option>中国香港</option>
-                <option>中国台湾</option>
-                <option>新加坡</option>
-                <option>加拿大</option>
-                <option>英国</option>
-                <option>澳大利亚</option>
-                <option>欧盟地区</option>
-                <option>其他地区</option>
-              </select>
-            </label>
-            <label>
-              当前遇到的问题
-              <input name="issue_type" required placeholder="例如：App Store 登录失败" />
-            </label>
-            <label>
-              报错内容
-              <input name="error_message" required placeholder="请复制报错文字" />
-            </label>
-            <label>
-              问题详细描述
-              <textarea name="description" rows="4" required placeholder="建议写明操作步骤和出现时间。"></textarea>
+              <input name="device_type" required placeholder="例如：iPhone 15 / iPad / 安卓手机 / 电脑" />
             </label>
             <div class="field-grid">
               <label>
                 手机号
-                <input name="phone" type="tel" required autocomplete="tel" placeholder="支持中国大陆或国际号码" />
+                <input name="phone" type="tel" required autocomplete="tel" placeholder="用于工作人员联系" />
               </label>
               <label>
                 邮箱
                 <input name="email" type="email" required autocomplete="email" placeholder="用于接收办理通知" />
               </label>
             </div>
-            <button type="submit" class="btn">提交需求（统一价 ¥29.9）</button>
+            <label>
+              当前遇到的问题
+              <input name="issue_type" required placeholder="例如：App Store 登录失败" />
+            </label>
+            <label>
+              报错内容
+              <input name="error_message" required placeholder="没有报错可填写：无明确报错" />
+            </label>
+            <label>
+              问题详细描述
+              <textarea name="description" rows="4" required placeholder="请写明操作步骤、出现时间、目标地区和你希望完成的结果。"></textarea>
+            </label>
+            <button type="submit" class="btn cta-submit">提交需求 · ¥29.9</button>
           </form>
           <div id="diagnosis" class="tip" aria-live="polite"></div>
           <div id="result" class="result-box"></div>
@@ -169,10 +169,10 @@
         ].filter(Boolean);
         if (!methods.length) {
           return `
-            <div class="panel payment-panel">
-              <h4>付款信息</h4>
-              <p>应付金额：¥29.9（29.9 CNY）</p>
-              <p>付款方式暂未开放。工作人员确认后会告知付款方式。</p>
+          <div class="panel payment-panel">
+            <h4>付款信息</h4>
+            <p>应付金额：¥29.9（29.9 CNY）</p>
+            <p>付款方式暂未开放。工作人员确认后会告知付款方式。</p>
             </div>
           `;
         }
@@ -306,14 +306,19 @@
           return;
         }
         result.innerHTML = `
-          <p><strong>提交成功</strong></p>
-          <p>订单号：${json.data.order_number}</p>
-          <p>查询码：${json.data.lookup_code}</p>
-          <p>应付金额：¥${json.data.price_cny}（${json.data.price_cny} ${json.data.currency}）</p>
-          <p>付款状态：<span id="payment-status-text">${json.data.payment_status_text || "待付款"}</span></p>
-          <p>付款方式：<span id="payment-provider-text">${json.data.payment_provider_text || "尚未选择"}</span></p>
-          <p>请妥善保存，后续查询订单状态时使用。</p>
-          <p>当前状态：${json.data.status_text}</p>
+          <div class="success-card">
+            <span class="status-tag">提交成功</span>
+            <h3>订单已创建，请保存查询信息</h3>
+            <div class="result-grid">
+              <p><span>订单号</span><strong>${json.data.order_number}</strong></p>
+              <p><span>查询码</span><strong>${json.data.lookup_code}</strong></p>
+              <p><span>应付金额</span><strong>¥${json.data.price_cny}（${json.data.price_cny} ${json.data.currency}）</strong></p>
+              <p><span>当前状态</span><strong>${json.data.status_text}</strong></p>
+              <p><span>付款状态</span><strong id="payment-status-text">${json.data.payment_status_text || "待付款"}</strong></p>
+              <p><span>付款方式</span><strong id="payment-provider-text">${json.data.payment_provider_text || "尚未选择"}</strong></p>
+            </div>
+            <p class="muted-text">后续可凭订单号和查询码查看处理进度、付款状态和时间线。</p>
+          </div>
           ${renderPaymentPanel(json.data)}
         `;
         bindPaymentMethodToggle();

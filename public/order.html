@@ -14,23 +14,40 @@
     <meta property="og:url" content="https://idvexa.xyz/order" />
     <link rel="stylesheet" href="/style.css" />
   </head>
-  <body>
-    <div class="page-wrap">
-      <header class="hero">
-        <div class="brand">IDVexa</div>
-        <p class="sub">订单查询</p>
+  <body class="site-user">
+    <div class="site-shell">
+      <header class="user-hero compact-hero">
+        <nav class="site-nav" aria-label="主导航">
+          <a class="brand-mark" href="/" aria-label="IDVexa 首页">
+            <span>IDVexa</span>
+            <small>海外数字服务助手</small>
+          </a>
+          <a class="nav-link" href="/">提交新需求</a>
+        </nav>
+        <div class="query-hero">
+          <span class="eyebrow">订单查询</span>
+          <h1>查看办理进度、付款状态和处理时间线。</h1>
+          <p>输入提交成功后保存的订单号与查询码，即可查看当前状态。页面不会展示内部管理字段。</p>
+        </div>
       </header>
       <main>
-        <section class="form-card">
+        <section class="form-card query-card">
+          <div class="form-heading">
+            <div>
+              <span class="eyebrow">查询入口</span>
+              <h3>输入订单信息</h3>
+            </div>
+            <span class="price-pill">服务费 ¥29.9</span>
+          </div>
           <label>
             订单号
-            <input id="order-number" placeholder="IDV-20260818-0001" />
+            <input id="order-number" placeholder="例如：IDV-20260818-0001" autocomplete="off" />
           </label>
           <label>
             查询码
-            <input id="lookup-code" placeholder="8 位查询码" />
+            <input id="lookup-code" placeholder="8 位查询码" autocomplete="off" />
           </label>
-          <button id="query-btn" class="btn" type="button">查询订单</button>
+          <button id="query-btn" class="btn cta-submit" type="button">查询订单</button>
           <div id="query-result"></div>
         </section>
       </main>
@@ -184,21 +201,29 @@
 
         const data = response.data;
         out.innerHTML = `
-          <div class="panel">
-            <h3>订单：${data.order_number}</h3>
-            <p>服务：${data.service_type}</p>
-            <p>服务费用：¥${data.price_cny ?? data.amount ?? '29.9'}（${data.price_cny ?? data.amount ?? '29.9'} ${data.currency || 'CNY'}）</p>
-            <p>付款状态：<span class="status-tag" id="payment-status-text">${data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款'}</span></p>
-            <p>付款方式：<span id="payment-provider-text">${data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '尚未选择'}</span></p>
-            <p>创建时间：${new Date(data.created_at).toLocaleString()}</p>
-            <p>最近更新时间：<span id="updated-at-text">${new Date(data.updated_at).toLocaleString()}</span></p>
-            <p>当前状态：<span class="status-tag">${statusLabel[data.status] || data.status}</span></p>
-            <p>处理备注：${data.processing_note || data.progress || '暂无处理备注'}</p>
+          <div class="panel order-summary-card">
+            <div class="summary-topline">
+              <span class="status-tag">订单已找到</span>
+              <strong>${statusLabel[data.status] || data.status}</strong>
+            </div>
+            <h3>${data.order_number}</h3>
+            <div class="result-grid">
+              <p><span>服务</span><strong>${data.service_type}</strong></p>
+              <p><span>服务费用</span><strong>¥${data.price_cny ?? data.amount ?? '29.9'}（${data.price_cny ?? data.amount ?? '29.9'} ${data.currency || 'CNY'}）</strong></p>
+              <p><span>付款状态</span><strong id="payment-status-text">${data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款'}</strong></p>
+              <p><span>付款方式</span><strong id="payment-provider-text">${data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '尚未选择'}</strong></p>
+              <p><span>创建时间</span><strong>${new Date(data.created_at).toLocaleString()}</strong></p>
+              <p><span>最近更新</span><strong id="updated-at-text">${new Date(data.updated_at).toLocaleString()}</strong></p>
+            </div>
+            <div class="progress-note">
+              <span>处理备注</span>
+              <p>${data.processing_note || data.progress || '暂无处理备注'}</p>
+            </div>
           </div>
           ${renderPaymentPanel(data)}
           <div class="panel">
             <h4>更新时间线</h4>
-            <ul>${data.timeline.map((item) => `<li>${new Date(item.at).toLocaleString()} ${item.step}</li>`).join('')}</ul>
+            <ul class="clean-timeline">${data.timeline.map((item) => `<li><span>${new Date(item.at).toLocaleString()}</span><strong>${item.step}</strong></li>`).join('')}</ul>
           </div>
         `;
         bindPaymentMethodToggle();
