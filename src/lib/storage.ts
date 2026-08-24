@@ -397,17 +397,15 @@ export async function updateOrder(
   }
 
   if (changed.customer_message && typeof customerInput !== "undefined") {
-    if (customerInput) {
-      await appendOrderEvent(db, {
-        order_id: orderId,
-        event_type: "customer_note",
-        old_status: nextStatus,
-        new_status: nextStatus,
-        message: customerInput,
-        visibility: "customer",
-        created_at: now,
-      });
-    }
+    await appendOrderEvent(db, {
+      order_id: orderId,
+      event_type: "customer_note",
+      old_status: nextStatus,
+      new_status: nextStatus,
+      message: customerInput || "处理备注已清空。",
+      visibility: "customer",
+      created_at: now,
+    });
   }
 
   if (changed.internal_notes && internalInput) {

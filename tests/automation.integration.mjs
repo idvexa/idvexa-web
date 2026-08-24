@@ -201,15 +201,15 @@ async function main() {
 
   const leaseOrder = await createOrder(`lease-${Date.now()}`);
   const leaseClaim = await automation("/api/automation/jobs/claim", { runner_id: "lease-a", lease_seconds: 1, order_id: leaseOrder.id });
-  assert(leaseClaim.data?.data?.job?.id === leaseOrder.id, "Lease 测试任务没有领取");
+  assert(leaseClaim.data?.data?.job?.order_id === leaseOrder.id, "Lease 测试任务没有领取");
   await wait(1200);
   const leaseReclaim = await automation("/api/automation/jobs/claim", { runner_id: "lease-b", order_id: leaseOrder.id });
-  assert(leaseReclaim.data?.data?.job?.id === leaseOrder.id, "Lease 到期后不能重新领取");
+  assert(leaseReclaim.data?.data?.job?.order_id === leaseOrder.id, "Lease 到期后不能重新领取");
 
   const retryOrder = await createOrder(`retry-${Date.now()}`);
   for (let attempt = 1; attempt <= 3; attempt++) {
     const claim = await automation("/api/automation/jobs/claim", { runner_id: `retry-${attempt}`, order_id: retryOrder.id });
-    assert(claim.data?.data?.job?.id === retryOrder.id, `第 ${attempt} 次 Retry 没有领取任务`);
+    assert(claim.data?.data?.job?.order_id === retryOrder.id, `第 ${attempt} 次 Retry 没有领取任务`);
     const retryJob = claim.data.data.job;
     const failed = await automation(`/api/automation/jobs/${retryOrder.id ? retryJob.id : 0}/fail`, {
       runner_id: retryJob.locked_by,
@@ -224,7 +224,7 @@ async function main() {
 
   const humanOrder = await createOrder(`human-${Date.now()}`);
   const humanClaim = await automation("/api/automation/jobs/claim", { runner_id: "human-runner", order_id: humanOrder.id });
-  assert(humanClaim.data?.data?.job?.id === humanOrder.id, "Needs Human 测试任务没有领取");
+  assert(humanClaim.data?.data?.job?.order_id === humanOrder.id, "Needs Human 测试任务没有领取");
   const human = await automation(`/api/automation/jobs/${humanClaim.data.data.job.id}/needs-human`, {
     runner_id: humanClaim.data.data.job.locked_by,
     reason: "集成测试人工接管。",

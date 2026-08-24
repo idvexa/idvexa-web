@@ -44,7 +44,7 @@
         in_review: '审核中',
         in_progress: '处理中',
         waiting_customer: '等待客户操作',
-        needs_human: '需要人工',
+        needs_human: '异常',
         completed: '已完成',
         cancelled: '已取消',
       };
@@ -72,9 +72,9 @@
             <p>服务：${data.service_type}</p>
             <p>服务费用：¥${data.price_cny ?? data.amount ?? '29.9'}（${data.price_cny ?? data.amount ?? '29.9'} ${data.currency || 'CNY'}）</p>
             <p>创建时间：${new Date(data.created_at).toLocaleString()}</p>
-            <p>更新时间：${new Date(data.updated_at).toLocaleString()}</p>
+            <p>最近更新时间：${new Date(data.updated_at).toLocaleString()}</p>
             <p>当前状态：<span class="status-tag">${statusLabel[data.status] || data.status}</span></p>
-            <p>进度说明：${data.progress || '暂无进度说明'}</p>
+            <p>处理备注：${data.processing_note || data.progress || '暂无处理备注'}</p>
           </div>
           <div class="panel">
             <h4>更新时间线</h4>

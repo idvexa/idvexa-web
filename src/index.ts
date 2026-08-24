@@ -281,6 +281,7 @@ app.get("/api/orders/lookup", async (c) => {
     created_at: order.created_at,
     updated_at: order.updated_at,
     progress: progressTextFromOrder(order),
+    processing_note: progressTextFromOrder(order),
     timeline: timeline.map((entry) => ({
       step: entry.message,
       at: entry.created_at,

@@ -192,6 +192,16 @@ async function main() {
 
   const adminSession = await tryAdminLogin();
   if (adminSession.enabled && adminSession.cookie) {
+    const adminPageWithSession = await adminFetch(adminSession.cookie, "/admin");
+    const adminStatusUiPass = adminPageWithSession.response.ok &&
+      adminPageWithSession.text.includes('<option value="pending">待处理</option>') &&
+      adminPageWithSession.text.includes('<option value="in_progress">处理中</option>') &&
+      adminPageWithSession.text.includes('<option value="completed">已完成</option>') &&
+      adminPageWithSession.text.includes('<option value="needs_human">异常</option>') &&
+      adminPageWithSession.text.includes("处理备注");
+    log("后台支持待处理/处理中/已完成/异常和处理备注", adminStatusUiPass);
+    ok = ok && adminStatusUiPass;
+
     const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
     const listData = Array.isArray(orderList.data?.data) ? orderList.data.data : (Array.isArray(orderList.data) ? orderList.data : []);
     const firstOrder = listData?.[0];
@@ -257,6 +267,83 @@ async function main() {
           log("内部日志不会出现在客户查询页", false, "无法写入内部备注");
           ok = false;
         }
+
+        const orderQueryPageTextPass = orderPage.text.includes("处理备注") && orderPage.text.includes("最近更新时间");
+        log("用户查询页显示处理备注和最近更新时间", orderQueryPageTextPass);
+        ok = ok && orderQueryPageTextPass;
+
+        const processingNote = `${testMarker}_processing_note`;
+        const processingSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "in_progress",
+            customer_message: processingNote,
+            internal_notes: adminOrder.internal_notes || "",
+            automation_status: adminOrder.automation_status || "",
+            current_step: "处理中",
+            needs_human: false,
+          }),
+        });
+        const processingQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
+        const processingPass = processingSave.response.ok &&
+          processingQuery.response.ok &&
+          processingQuery.data?.data?.status === "in_progress" &&
+          processingQuery.data?.data?.status_text === "处理中" &&
+          processingQuery.data?.data?.processing_note === processingNote &&
+          processingQuery.data?.data?.updated_at &&
+          (processingQuery.data?.data?.timeline || []).some((item) => item.step.includes(processingNote));
+        log("后台处理后用户查询同步处理中和处理备注", processingPass);
+        ok = ok && processingPass;
+
+        const exceptionNote = `${testMarker}_exception_note`;
+        const exceptionSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "needs_human",
+            customer_message: exceptionNote,
+            internal_notes: adminOrder.internal_notes || "",
+            automation_status: "",
+            current_step: "异常",
+            needs_human: true,
+          }),
+        });
+        const exceptionQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
+        const exceptionPass = exceptionSave.response.ok &&
+          exceptionQuery.response.ok &&
+          exceptionQuery.data?.data?.status === "needs_human" &&
+          exceptionQuery.data?.data?.status_text === "异常" &&
+          exceptionQuery.data?.data?.processing_note === exceptionNote &&
+          (exceptionQuery.data?.data?.timeline || []).some((item) => item.step.includes(exceptionNote));
+        log("后台异常状态同步到用户查询页", exceptionPass);
+        ok = ok && exceptionPass;
+
+        const completedNote = `${testMarker}_completed_note`;
+        const completedSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: "completed",
+            customer_message: completedNote,
+            internal_notes: adminOrder.internal_notes || "",
+            automation_status: "",
+            current_step: "处理完成",
+            needs_human: false,
+          }),
+        });
+        const completedQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
+        const completedPass = completedSave.response.ok &&
+          completedQuery.response.ok &&
+          completedQuery.data?.data?.status === "completed" &&
+          completedQuery.data?.data?.status_text === "已完成" &&
+          completedQuery.data?.data?.processing_note === completedNote &&
+          (completedQuery.data?.data?.timeline || []).some((item) => item.step.includes(completedNote));
+        log("后台完成状态同步到用户查询页", completedPass);
+        ok = ok && completedPass;
       }
     }
   } else {

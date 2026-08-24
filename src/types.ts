@@ -52,7 +52,7 @@ export const statusLabel: Record<OrderStatus, string> = {
   in_review: "审核中",
   in_progress: "处理中",
   waiting_customer: "等待客户操作",
-  needs_human: "需要人工",
+  needs_human: "异常",
   completed: "已完成",
   cancelled: "已取消",
 };
@@ -74,7 +74,7 @@ export const orderProgressLabel: Record<OrderStatus, string> = {
   in_review: "订单已进入审核，正在确认处理方式。",
   in_progress: "订单处理中，正在推进处理步骤。",
   waiting_customer: "订单待客户补充或确认信息。",
-  needs_human: "订单需要人工处理，正在安排专人跟进。",
+  needs_human: "订单处理出现异常，工作人员正在人工跟进。",
   completed: "订单处理已完成，请按提示确认后续。",
   cancelled: "订单已取消，当前终止处理。",
 };
