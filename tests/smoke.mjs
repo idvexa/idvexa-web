@@ -65,8 +65,8 @@ async function main() {
     issue_type: "注册失败",
     error_message: "应用登录界面报错",
     description: "测试提交",
-    contact_type: "微信",
-    contact_value: "wx-test-001",
+    phone: "+86 13800000001",
+    email: "smoke-user@example.com",
   };
 
   const createResult = await jsonFetch("/api/orders", {
@@ -77,6 +77,10 @@ async function main() {
   log("创建订单", createPass, createPass ? createResult.data.data.order_number : JSON.stringify(createResult.data || createResult.text));
   ok = ok && createPass;
 
+  const pricePass = createResult.data?.data?.price_cny === 30 && createResult.data?.data?.currency === "CNY";
+  log("统一服务价格为 30 元", pricePass);
+  ok = ok && pricePass;
+
   const orderNumber = createResult.data?.data?.order_number;
   const lookupCode = createResult.data?.data?.lookup_code;
 
@@ -84,6 +88,11 @@ async function main() {
   const queryPass = queryResult.response.ok && queryResult.data?.ok && queryResult.data.data?.order_number === orderNumber;
   log("查询订单", queryPass, queryPass ? `status=${queryResult.data.data.status}` : JSON.stringify(queryResult.data || queryResult.text));
   ok = ok && queryPass;
+
+  const publicContactHidden = !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "phone") &&
+    !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "email");
+  log("客户查询接口不暴露联系方式", publicContactHidden);
+  ok = ok && publicContactHidden;
 
   const queryData = queryResult.data?.data || {};
   const containsSubmitted =
@@ -109,6 +118,22 @@ async function main() {
   const sensitivePass = !sensitiveReject.response.ok;
   log("敏感信息提交应被拦截", sensitivePass, sensitivePass ? `status=${sensitiveReject.response.status}` : "未拦截");
   ok = ok && sensitivePass;
+
+  const missingContact = await jsonFetch("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({ ...createPayload, phone: "", email: "" }),
+  });
+  const contactRequiredPass = missingContact.response.status === 400;
+  log("手机号和邮箱均为必填项", contactRequiredPass, `status=${missingContact.response.status}`);
+  ok = ok && contactRequiredPass;
+
+  const invalidContact = await jsonFetch("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({ ...createPayload, phone: "abc", email: "invalid-email" }),
+  });
+  const contactFormatPass = invalidContact.response.status === 400;
+  log("手机号和邮箱格式校验", contactFormatPass, `status=${invalidContact.response.status}`);
+  ok = ok && contactFormatPass;
 
   const adminLoginNoSecret = await jsonFetch("/api/admin/login", { method: "POST", body: JSON.stringify({ password: "test" }) });
   log("管理员登录未配密钥应返回配置或未授权提示", adminLoginNoSecret.response.status === 401 || adminLoginNoSecret.response.status === 500, `status=${adminLoginNoSecret.response.status}`);
@@ -149,6 +174,13 @@ async function main() {
   log("订单查询页可访问", orderPagePass);
   ok = ok && orderPagePass;
 
+  const homePage = await jsonFetch("/");
+  const homeFlowPass = homePage.response.ok && homePage.text.includes("统一服务价") &&
+    homePage.text.includes('name="target_region"') && homePage.text.includes('name="phone"') &&
+    homePage.text.includes('name="email"');
+  log("首页展示 30 元办理流程和双联系方式表单", homeFlowPass);
+  ok = ok && homeFlowPass;
+
   const notFound = await fetch(`${base}/not-exists-page`);
   log("404 页面返回", notFound.status === 404);
 
@@ -173,6 +205,10 @@ async function main() {
         log("管理员订单详情查询", false, "详情数据异常");
         ok = false;
       } else {
+        const adminContactPass = adminOrder.phone === createPayload.phone && adminOrder.email === createPayload.email && adminOrder.amount === 30;
+        log("后台清晰保存手机号、邮箱和价格", adminContactPass);
+        ok = ok && adminContactPass;
+
         const beforeCount = orderEvents.length;
         const body = {
           status: adminOrder.status,

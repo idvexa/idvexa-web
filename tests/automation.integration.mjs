@@ -36,8 +36,8 @@ async function createOrder(marker, serviceType = "问题诊断") {
       issue_type: "集成测试",
       error_message: `automation integration ${marker}`,
       description: `automation integration ${marker}`,
-      contact_type: "其他",
-      contact_value: `automation-${marker}`,
+      phone: "+86 13800000002",
+      email: `automation-${marker}@example.com`,
     }),
   });
   assert(result.response.ok && result.data?.ok, `创建测试订单失败：${result.text}`);

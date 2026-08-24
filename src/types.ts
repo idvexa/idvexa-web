@@ -99,6 +99,8 @@ export function isAutomationEligibleService(serviceType: string): boolean {
   return AUTOMATION_ELIGIBLE_SERVICE_TYPES.includes(serviceType as (typeof AUTOMATION_ELIGIBLE_SERVICE_TYPES)[number]);
 }
 
+export const SERVICE_PRICE_CNY = 30;
+
 export const SERVICE_TYPES = [
   "海外账户注册协助",
   "注册失败处理",
@@ -117,8 +119,10 @@ export interface CreateOrderInput {
   issue_type: string;
   error_message: string;
   description: string;
-  contact_type: string;
-  contact_value: string;
+  phone: string;
+  email: string;
+  contact_type?: string;
+  contact_value?: string;
 }
 
 export interface OrderRecord {
@@ -132,6 +136,8 @@ export interface OrderRecord {
   description: string;
   contact_type: string;
   contact_value: string;
+  phone: string | null;
+  email: string | null;
   lookup_code_hash: string;
   status: OrderStatus;
   customer_message: string | null;

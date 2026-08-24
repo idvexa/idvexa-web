@@ -57,6 +57,90 @@ body {
   font-size: 0.92rem;
 }
 
+.eyebrow {
+  display: block;
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.price-banner {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.7fr) 1.3fr;
+  gap: 18px;
+  align-items: center;
+  padding: 18px;
+  border: 1px solid #a9c7ef;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #ffffff 0%, #eaf3ff 100%);
+  box-shadow: 0 12px 30px rgba(14, 102, 211, 0.08);
+}
+
+.price-banner p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.price-value {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: clamp(2.2rem, 6vw, 3.5rem);
+  line-height: 1;
+}
+
+.process-panel {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.process-panel h2,
+.form-heading h3 {
+  margin: 3px 0 0;
+}
+
+.process-grid,
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.process-grid article {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f5f9ff;
+}
+
+.process-grid b {
+  color: var(--primary);
+}
+
+.process-grid span {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.form-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.field-grid {
+  grid-template-columns: repeat(2, 1fr);
+  margin-top: 0;
+}
+
 .grid {
   display: grid;
   gap: 10px;
@@ -182,7 +266,7 @@ button.btn {
 
 .admin-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr auto;
+  grid-template-columns: 1fr 1fr 1.2fr auto;
   gap: 8px;
   align-items: center;
   border-bottom: 1px solid var(--line);
@@ -194,7 +278,18 @@ button.btn {
 }
 
 .admin-row span {
+  display: block;
   color: var(--muted);
+}
+
+.admin-row > div:last-child {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+}
+
+.contact-panel {
+  background: #f7fbff;
 }
 
 ul {
@@ -224,9 +319,23 @@ details summary {
 }
 
 @media (max-width: 640px) {
+  .price-banner,
+  .process-grid,
+  .field-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .form-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
   .admin-row {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+  .admin-row > div:last-child {
+    justify-items: start;
   }
   .hero h1 {
     font-size: 1.1rem;

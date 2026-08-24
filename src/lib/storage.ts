@@ -7,6 +7,7 @@ import {
 import {
   AUTOMATION_JOB_STATUSES,
   ORDER_STATUSES,
+  SERVICE_PRICE_CNY,
   getOrderProgressLabel,
   getStatusLabel,
   isAutomationEligibleService,
@@ -82,15 +83,19 @@ export async function createOrder(
 ): Promise<{ id: number; order_number: string; created_at: string }> {
   const orderNumber = await generateOrderNumber(db, new Date(now));
   const automationEligible = isAutomationEligibleService(payload.service_type);
+  const phone = normalizeText(payload.phone);
+  const email = normalizeText(payload.email).toLowerCase();
+  const contactType = normalizeText(payload.contact_type) || "手机和邮箱";
+  const contactValue = normalizeText(payload.contact_value) || `${phone} / ${email}`;
 
   const orderResult = await db
     .prepare(
       `insert into orders(
         order_number,service_type,device_type,target_region,issue_type,error_message,description,
-        contact_type,contact_value,lookup_code_hash,status,customer_message,automation_status,current_step,
+        contact_type,contact_value,phone,email,lookup_code_hash,status,customer_message,automation_status,current_step,
         needs_human,error_code,last_error,amount,payment_status,payment_provider,created_at,updated_at,
         completed_at,internal_notes,automation_eligible
-      ) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .bind(
       orderNumber,
@@ -100,8 +105,10 @@ export async function createOrder(
       payload.issue_type,
       payload.error_message,
       payload.description,
-      payload.contact_type,
-      payload.contact_value,
+      contactType,
+      contactValue,
+      phone,
+      email,
       lookupCodeHash,
       "pending",
       null,
@@ -110,7 +117,7 @@ export async function createOrder(
         0,
       null,
       null,
-      null,
+      SERVICE_PRICE_CNY,
       "unpaid",
       null,
       now,
@@ -423,9 +430,9 @@ export async function listAdminOrders(db: D1Database, options: ListAdminOrdersOp
   const binds: unknown[] = [];
 
   if (options.q) {
-    filters.push("(order_number like ? OR contact_value like ? OR service_type like ?)");
+    filters.push("(order_number like ? OR contact_value like ? OR phone like ? OR email like ? OR service_type like ? OR target_region like ?)");
     const kw = `%${options.q}%`;
-    binds.push(kw, kw, kw);
+    binds.push(kw, kw, kw, kw, kw, kw);
   }
 
   if (options.status) {

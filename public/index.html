@@ -28,6 +28,14 @@
       </header>
 
       <main>
+        <section class="price-banner" aria-label="服务价格">
+          <div>
+            <span class="eyebrow">所有服务统一价格</span>
+            <strong class="price-value">¥30</strong>
+          </div>
+          <p>每笔需求统一 30 元。先提交资料，工作人员确认后开始办理；本页面暂不收款。</p>
+        </section>
+
         <section class="grid cards">
           <article class="card">
             <h2>海外账户注册协助</h2>
@@ -55,13 +63,31 @@
           </article>
         </section>
 
+        <section class="process-panel" aria-labelledby="process-title">
+          <div>
+            <span class="eyebrow">简单三步</span>
+            <h2 id="process-title">用户办理流程</h2>
+          </div>
+          <div class="process-grid">
+            <article><b>01</b><strong>选择服务和地区</strong><span>确认要办理的服务与目标地区。</span></article>
+            <article><b>02</b><strong>填写问题和联系方式</strong><span>留下手机号与邮箱，方便工作人员联系。</span></article>
+            <article><b>03</b><strong>保存订单号和查询码</strong><span>提交后可随时查看处理进度。</span></article>
+          </div>
+        </section>
+
         <section class="actions">
           <a class="btn" href="#order-form">开始诊断</a>
           <a class="btn secondary" href="/order">查询我的订单</a>
         </section>
 
         <section class="form-card" id="order-form">
-          <h3>提交需求</h3>
+          <div class="form-heading">
+            <div>
+              <span class="eyebrow">统一服务价 ¥30</span>
+              <h3>提交办理需求</h3>
+            </div>
+            <span class="status-tag">提交后人工审核</span>
+          </div>
           <p class="tip">请勿提交密码、验证码、恢复密钥等敏感信息。</p>
           <form id="form">
             <label>
@@ -81,7 +107,19 @@
             </label>
             <label>
               目标地区
-              <input name="target_region" required placeholder="美国 / 日本 / 欧盟" />
+              <select name="target_region" required>
+                <option value="">请选择目标地区</option>
+                <option>美国</option>
+                <option>日本</option>
+                <option>中国香港</option>
+                <option>中国台湾</option>
+                <option>新加坡</option>
+                <option>加拿大</option>
+                <option>英国</option>
+                <option>澳大利亚</option>
+                <option>欧盟地区</option>
+                <option>其他地区</option>
+              </select>
             </label>
             <label>
               当前遇到的问题
@@ -95,20 +133,17 @@
               问题详细描述
               <textarea name="description" rows="4" required placeholder="建议写明操作步骤和出现时间。"></textarea>
             </label>
-            <label>
-              联系方式类型
-              <select name="contact_type" required>
-                <option>微信</option>
-                <option>QQ</option>
-                <option>手机</option>
-                <option>其他</option>
-              </select>
-            </label>
-            <label>
-              联系方式
-              <input name="contact_value" required placeholder="请填写可联系到你的方式" />
-            </label>
-            <button type="submit" class="btn">提交需求</button>
+            <div class="field-grid">
+              <label>
+                手机号
+                <input name="phone" type="tel" required autocomplete="tel" placeholder="支持中国大陆或国际号码" />
+              </label>
+              <label>
+                邮箱
+                <input name="email" type="email" required autocomplete="email" placeholder="用于接收办理通知" />
+              </label>
+            </div>
+            <button type="submit" class="btn">提交需求（统一价 ¥30）</button>
           </form>
           <div id="diagnosis" class="tip" aria-live="polite"></div>
           <div id="result" class="result-box"></div>
@@ -164,8 +199,8 @@
             issue_type: payload.issue_type,
             error_message: payload.error_message,
             description: payload.description,
-            contact_type: payload.contact_type,
-            contact_value: payload.contact_value,
+            phone: payload.phone,
+            email: payload.email,
           }),
         });
         const json = await response.json().catch(() => null);
@@ -181,6 +216,7 @@
           <p><strong>提交成功</strong></p>
           <p>订单号：${json.data.order_number}</p>
           <p>查询码：${json.data.lookup_code}</p>
+          <p>统一服务价格：¥${json.data.price_cny}</p>
           <p>请妥善保存，后续查询订单状态时使用。</p>
           <p>当前状态：${json.data.status_text}</p>
         `;

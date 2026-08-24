@@ -32,6 +32,7 @@ import {
   getAutomationStatusLabel,
   getOrderProgressLabel,
   getStatusLabel,
+  SERVICE_PRICE_CNY,
   SERVICE_TYPES,
   type CreateOrderInput,
   type OrderStatus,
@@ -61,7 +62,8 @@ interface ApiError {
 }
 
 const sensitiveInput = /密码|账号密码|验证码|2fa|two-factor|恢复密钥|银行卡|身份证/i;
-const contactTypeSet = ["微信", "QQ", "手机", "其他"];
+const phonePattern = /^\+?[0-9\s()\-]{6,24}$/;
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function text(value: unknown): string {
   return String(value ?? "").trim();
@@ -94,8 +96,8 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
     "issue_type",
     "error_message",
     "description",
-    "contact_type",
-    "contact_value",
+    "phone",
+    "email",
   ];
 
   const errors: string[] = [];
@@ -107,9 +109,8 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
     errors.push("服务类型不在允许范围内");
   }
 
-  if (text(payload.contact_type) && !contactTypeSet.includes(text(payload.contact_type))) {
-    errors.push("联系方式类型不支持");
-  }
+  if (text(payload.phone) && !phonePattern.test(text(payload.phone))) errors.push("手机号格式不正确");
+  if (text(payload.email) && !emailPattern.test(text(payload.email))) errors.push("邮箱格式不正确");
 
   const sensitiveText = `${text(payload.error_message)} ${text(payload.description)} ${text(payload.issue_type)}`;
   if (sensitiveInput.test(sensitiveText)) {
@@ -229,15 +230,27 @@ app.post("/api/orders", async (c) => {
   const errors = validateOrder(body);
   if (errors.length) return fail(c, 400, "bad_request", errors.join("；"));
 
+  const phone = text(body.phone);
+  const email = text(body.email).toLowerCase();
+  const input: CreateOrderInput = {
+    ...(body as CreateOrderInput),
+    phone,
+    email,
+    contact_type: "手机和邮箱",
+    contact_value: `${phone} / ${email}`,
+  };
+
   const lookupCode = await createLookupCode();
   const lookupCodeHash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
   try {
-    const { id, order_number, created_at } = await createOrder(c.env.DB, body as CreateOrderInput, lookupCodeHash, nowIso());
+    const { id, order_number, created_at } = await createOrder(c.env.DB, input, lookupCodeHash, nowIso());
     return ok(c, {
       id,
       order_number,
       lookup_code: lookupCode,
       created_at,
+      price_cny: SERVICE_PRICE_CNY,
+      currency: "CNY",
       status: "pending",
       status_text: statusText("pending"),
     });
@@ -352,6 +365,12 @@ app.get("/api/admin/orders", async (c) => {
       id: item.id,
       order_number: item.order_number,
       service_type: item.service_type,
+      target_region: item.target_region,
+      phone: item.phone,
+      email: item.email,
+      contact_type: item.contact_type,
+      contact_value: item.contact_value,
+      amount: item.amount,
       status: item.status,
       status_text: statusText(item.status),
       created_at: item.created_at,
