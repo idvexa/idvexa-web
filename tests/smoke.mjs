@@ -247,6 +247,8 @@ async function main() {
       adminPageWithSession.text.includes("确认已付款") &&
       adminPageWithSession.text.includes("标记完成") &&
       adminPageWithSession.text.includes("标记异常") &&
+      adminPageWithSession.text.includes("showToast") &&
+      !adminPageWithSession.text.includes("alert(") &&
       adminPageWithSession.text.includes("未处理通知") &&
       adminPageWithSession.text.includes("处理备注");
     log("后台支持运营首页、复制、快捷操作、通知和处理备注", adminStatusUiPass);

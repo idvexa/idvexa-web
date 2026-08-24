@@ -174,26 +174,52 @@
         return `¥${amount.toFixed(1).replace(/\.0$/, "")}`;
       }
 
+      function showToast(message, type = "success") {
+        let host = document.getElementById("toast-host");
+        if (!host) {
+          host = document.createElement("div");
+          host.id = "toast-host";
+          host.className = "toast-host";
+          host.setAttribute("aria-live", "polite");
+          document.body.appendChild(host);
+        }
+        const toast = document.createElement("div");
+        toast.className = `toast ${type === "error" ? "error" : "success"}`;
+        toast.setAttribute("role", "status");
+        toast.textContent = message;
+        host.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.add("show"));
+        setTimeout(() => {
+          toast.classList.remove("show");
+          setTimeout(() => toast.remove(), 240);
+        }, type === "error" ? 3200 : 2400);
+      }
+
       async function copyText(value, label) {
         const text = String(value || "").trim();
         if (!text || text === "未单独填写") {
-          alert(`${label}未填写，无法复制。`);
+          showToast(`${label}未填写，无法复制。`, "error");
           return;
         }
         try {
           await navigator.clipboard.writeText(text);
-          alert(`${label}已复制。`);
+          showToast(`${label}已复制。`);
         } catch {
-          const input = document.createElement("textarea");
-          input.value = text;
-          input.setAttribute("readonly", "readonly");
-          input.style.position = "fixed";
-          input.style.opacity = "0";
-          document.body.appendChild(input);
-          input.select();
-          document.execCommand("copy");
-          input.remove();
-          alert(`${label}已复制。`);
+          try {
+            const input = document.createElement("textarea");
+            input.value = text;
+            input.setAttribute("readonly", "readonly");
+            input.style.position = "fixed";
+            input.style.opacity = "0";
+            document.body.appendChild(input);
+            input.select();
+            const copied = document.execCommand("copy");
+            input.remove();
+            if (!copied) throw new Error("copy_failed");
+            showToast(`${label}已复制。`);
+          } catch {
+            showToast(`${label}复制失败，请手动复制。`, "error");
+          }
         }
       }
 
@@ -441,10 +467,10 @@
             await loadNotifications();
             await loadOrders();
             await renderDetail(id);
-            alert(`自动化测试设置已保存：测试订单=${saved.automation_test ? "是" : "否"}，执行器模式=${saved.executor_mode}`);
+            showToast(`自动化测试设置已保存：测试订单=${saved.automation_test ? "是" : "否"}，执行器模式=${saved.executor_mode}`);
           } catch (error) {
             await renderDetail(id);
-            alert(`自动化测试设置保存失败：${error.message || "请求失败"}`);
+            showToast(`自动化测试设置保存失败：${error.message || "请求失败"}`, "error");
           }
         });
 
@@ -501,11 +527,15 @@
         }
 
         async function runQuickAction(successText, overrides) {
-          await saveDetailPayload({
-            internal_notes: document.getElementById("internal_notes").value,
-            ...overrides,
-          });
-          alert(successText);
+          try {
+            await saveDetailPayload({
+              internal_notes: document.getElementById("internal_notes").value,
+              ...overrides,
+            });
+            showToast(successText);
+          } catch (error) {
+            showToast(`操作失败：${error.message || "请求失败"}`, "error");
+          }
         }
 
         document.getElementById("quick-processing").addEventListener("click", () =>
@@ -542,8 +572,12 @@
         );
 
         document.getElementById("save-btn").addEventListener("click", async () => {
-          await saveDetailPayload(detailPayload());
-          alert("保存成功");
+          try {
+            await saveDetailPayload(detailPayload());
+            showToast("保存成功");
+          } catch (error) {
+            showToast(`保存失败：${error.message || "请求失败"}`, "error");
+          }
         });
       }
 
@@ -628,11 +662,11 @@
       });
       document.getElementById("notify-btn").addEventListener("click", async () => {
         if (!("Notification" in window)) {
-          alert("当前浏览器不支持桌面提醒。");
+          showToast("当前浏览器不支持桌面提醒。", "error");
           return;
         }
         const permission = await Notification.requestPermission();
-        alert(permission === "granted" ? "提醒已开启。" : "未获得提醒权限。");
+        showToast(permission === "granted" ? "提醒已开启。" : "未获得提醒权限。", permission === "granted" ? "success" : "error");
       });
 
       async function init() {

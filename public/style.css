@@ -344,6 +344,43 @@ body {
   margin: 8px 0;
 }
 
+.toast-host {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 9999;
+  display: grid;
+  gap: 10px;
+  width: min(360px, calc(100vw - 28px));
+  pointer-events: none;
+}
+
+.toast {
+  transform: translateY(-8px);
+  opacity: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 16px 36px rgba(15, 31, 56, 0.18);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+.toast.show {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.toast.success {
+  background: #127047;
+}
+
+.toast.error {
+  background: #b42318;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -550,6 +587,13 @@ details summary {
 
   .note-presets .filter-chip {
     flex: 1 1 calc(50% - 8px);
+  }
+
+  .toast-host {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    width: auto;
   }
 
   .quick-filters {
