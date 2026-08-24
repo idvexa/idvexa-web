@@ -16,6 +16,7 @@ import {
   getOrderTimeline,
   heartbeatAutomationJob,
   listAdminOrders,
+  listAdminNotifications,
   markOrderAutomationTest,
   failAutomationJob,
   requeueAutomationJob,
@@ -410,6 +411,16 @@ app.get("/api/admin/dashboard", async (c) => {
     automation_failed: counts.automation_failed,
     automation_lease_alerts: counts.automation_lease_alerts,
     automation_waiting_customer_alerts: counts.automation_waiting_customer_alerts,
+  });
+});
+
+app.get("/api/admin/notifications", async (c) => {
+  const notifications = await listAdminNotifications(c.env.DB, { limit: 80 });
+  const highPriorityCount = notifications.filter((item) => item.priority === "high").length;
+  return ok(c, {
+    unhandled_count: notifications.length,
+    high_priority_count: highPriorityCount,
+    items: notifications,
   });
 });
 

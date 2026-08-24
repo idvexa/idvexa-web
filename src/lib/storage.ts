@@ -34,6 +34,20 @@ export interface ListAdminOrdersOptions {
   limit?: number;
 }
 
+export type AdminNotificationType = "new_order" | "payment_pending";
+
+export interface AdminNotification {
+  id: string;
+  type: AdminNotificationType;
+  title: string;
+  message: string;
+  order_id: number;
+  order_number: string;
+  created_at: string;
+  updated_at: string;
+  priority: "high" | "normal";
+}
+
 function getStatusText(status: OrderStatus): string {
   return getStatusLabel(status);
 }
@@ -486,6 +500,59 @@ export async function listAdminOrders(db: D1Database, options: ListAdminOrdersOp
 
   const rows = await db.prepare(sql).bind(...binds, limit).all<OrderRecord>();
   return (rows.results || []) as OrderRecord[];
+}
+
+export async function listAdminNotifications(db: D1Database, options: { limit?: number } = {}): Promise<AdminNotification[]> {
+  const limit = options.limit && options.limit > 0 ? Math.min(options.limit, 100) : 50;
+  const rows = await db
+    .prepare(
+      `select * from orders
+       where status not in ('completed','cancelled') or payment_status = 'pending_confirmation'
+       order by updated_at desc
+       limit ?`,
+    )
+    .bind(limit)
+    .all<OrderRecord>();
+
+  const notifications: AdminNotification[] = [];
+  for (const order of (rows.results || []) as OrderRecord[]) {
+    const activeOrder = order.status !== "completed" && order.status !== "cancelled";
+    if (activeOrder) {
+      notifications.push({
+        id: `new_order:${order.id}`,
+        type: "new_order",
+        title: "新订单",
+        message: `${order.order_number} · ${order.service_type} · ${order.target_region || "地区未填写"}`,
+        order_id: order.id,
+        order_number: order.order_number,
+        created_at: order.created_at,
+        updated_at: order.updated_at,
+        priority: "normal",
+      });
+    }
+
+    if ((order.payment_status || "unpaid") === "pending_confirmation") {
+      const provider = getPaymentProviderLabel(order.payment_provider) || "未选择付款方式";
+      notifications.push({
+        id: `payment_pending:${order.id}`,
+        type: "payment_pending",
+        title: "用户已提交付款，待确认",
+        message: `${order.order_number} · ${provider} · ¥${order.amount ?? SERVICE_PRICE_CNY}`,
+        order_id: order.id,
+        order_number: order.order_number,
+        created_at: order.updated_at,
+        updated_at: order.updated_at,
+        priority: "high",
+      });
+    }
+  }
+
+  return notifications
+    .sort((left, right) => {
+      if (left.priority !== right.priority) return left.priority === "high" ? -1 : 1;
+      return right.updated_at.localeCompare(left.updated_at);
+    })
+    .slice(0, limit);
 }
 
 type AutomationJobWithOrder = AutomationJobRecord & {

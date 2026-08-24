@@ -84,6 +84,57 @@
         alipay: "支付宝",
         wechat: "微信支付",
       };
+      const notificationTypeMap = {
+        new_order: "新订单",
+        payment_pending: "用户已提交付款，待确认",
+      };
+
+      function ensureNotificationPanel() {
+        if (document.getElementById("notification-panel")) return;
+        const summary = document.getElementById("summary");
+        summary.insertAdjacentHTML(
+          "afterend",
+          `<section class="panel notification-panel" id="notification-panel" style="border:2px solid #f59e0b;background:#fff7ed;margin:18px 0;padding:16px;border-radius:18px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <h3 style="margin:0;">站内通知</h3>
+              <strong id="notification-count" style="font-size:24px;color:#b45309;">0 条未处理</strong>
+            </div>
+            <p id="notification-hint" style="margin:8px 0;color:#92400e;">暂无未处理通知</p>
+            <div id="notification-list"></div>
+          </section>`,
+        );
+      }
+
+      async function loadNotifications() {
+        ensureNotificationPanel();
+        const data = await api("/api/admin/notifications");
+        const items = data.items || [];
+        document.getElementById("notification-count").textContent = `${data.unhandled_count || 0} 条未处理`;
+        document.getElementById("notification-hint").textContent = items.length
+          ? "点击通知可直接进入对应订单。订单完成处理或付款确认后会自动从这里消失。"
+          : "暂无未处理通知";
+        document.getElementById("notification-list").innerHTML = items.length
+          ? items
+              .map(
+                (item) => `
+                  <button class="admin-row notification-item" type="button" data-order-id="${item.order_id}" style="width:100%;text-align:left;border-color:${item.priority === "high" ? "#f97316" : "#fed7aa"};">
+                    <div>
+                      <strong>${esc(item.title || notificationTypeMap[item.type] || "通知")}</strong>
+                      <span>${esc(item.message || item.order_number)}</span>
+                    </div>
+                    <div>
+                      <span>${esc(new Date(item.updated_at).toLocaleString())}</span>
+                      <span>${item.priority === "high" ? "优先处理" : "查看订单"}</span>
+                    </div>
+                  </button>
+                `,
+              )
+              .join("")
+          : "";
+        document.querySelectorAll("#notification-list [data-order-id]").forEach((button) => {
+          button.addEventListener("click", () => renderDetail(Number(button.dataset.orderId)));
+        });
+      }
 
       let lastNeedsHumanCount = 0;
 
@@ -301,6 +352,7 @@
               throw new Error("服务器返回的保存值与请求不一致");
             }
             await loadSummary();
+            await loadNotifications();
             await loadOrders();
             await renderDetail(id);
             alert(`自动化测试设置已保存：测试订单=${saved.automation_test ? "是" : "否"}，执行器模式=${saved.executor_mode}`);
@@ -344,6 +396,8 @@
             headers: { "content-type": "application/json" },
             body: JSON.stringify(payload),
           });
+          await loadSummary();
+          await loadNotifications();
           await loadOrders();
           await renderDetail(id);
           alert("保存成功");
@@ -401,6 +455,7 @@
           return;
         }
         await loadSummary();
+        await loadNotifications();
         await loadOrders();
       }
       init();

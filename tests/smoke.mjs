@@ -235,8 +235,9 @@ async function main() {
       adminPageWithSession.text.includes('<option value="completed">已完成</option>') &&
       adminPageWithSession.text.includes('<option value="needs_human">异常</option>') &&
       adminPageWithSession.text.includes('<option value="paid">已付款</option>') &&
+      adminPageWithSession.text.includes("站内通知") &&
       adminPageWithSession.text.includes("处理备注");
-    log("后台支持待处理/处理中/已完成/异常和处理备注", adminStatusUiPass);
+    log("后台支持待处理/处理中/已完成/异常、通知和处理备注", adminStatusUiPass);
     ok = ok && adminStatusUiPass;
 
     const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
@@ -265,6 +266,17 @@ async function main() {
         const adminPaymentDefaultPass = adminOrder.payment_status === "unpaid" && adminOrder.payment_status_text === "待付款";
         log("后台订单详情显示默认付款状态", adminPaymentDefaultPass);
         ok = ok && adminPaymentDefaultPass;
+
+        const initialNotifications = await adminFetch(adminSession.cookie, "/api/admin/notifications");
+        const initialNotificationData = initialNotifications.data?.data || initialNotifications.data || {};
+        const initialNotificationItems = initialNotificationData.items || [];
+        const newOrderNotificationPass = initialNotifications.response.ok &&
+          initialNotificationData.unhandled_count >= 1 &&
+          initialNotificationItems.some((item) =>
+            item.type === "new_order" && item.order_id === orderId && item.order_number === orderNumber,
+          );
+        log("后台通知显示未处理新订单", newOrderNotificationPass);
+        ok = ok && newOrderNotificationPass;
 
         const beforeCount = orderEvents.length;
         const body = {
@@ -365,6 +377,20 @@ async function main() {
         log("后台订单列表和详情显示微信支付", paymentPendingAdminPass);
         ok = ok && paymentPendingAdminPass;
 
+        const paymentPendingNotifications = await adminFetch(adminSession.cookie, "/api/admin/notifications");
+        const paymentPendingNotificationData = paymentPendingNotifications.data?.data || paymentPendingNotifications.data || {};
+        const paymentPendingNotificationItems = paymentPendingNotificationData.items || [];
+        const paymentPendingNotificationPass = paymentPendingNotifications.response.ok &&
+          paymentPendingNotificationItems.some((item) => item.type === "new_order" && item.order_id === orderId) &&
+          paymentPendingNotificationItems.some((item) =>
+            item.type === "payment_pending" &&
+            item.order_id === orderId &&
+            item.title === "用户已提交付款，待确认" &&
+            item.message.includes("微信支付"),
+          );
+        log("用户已提交付款后后台通知显示待确认付款", paymentPendingNotificationPass);
+        ok = ok && paymentPendingNotificationPass;
+
         const userPaymentRepeat = await jsonFetch("/api/orders/payment-submitted", {
           method: "POST",
           body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode, payment_provider: "alipay" }),
@@ -397,6 +423,15 @@ async function main() {
           (paymentPaidQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待确认 → 已付款"));
         log("后台付款状态已付款同步到客户查询和事件日志", paymentPaidPass);
         ok = ok && paymentPaidPass;
+
+        const paymentPaidNotifications = await adminFetch(adminSession.cookie, "/api/admin/notifications");
+        const paymentPaidNotificationData = paymentPaidNotifications.data?.data || paymentPaidNotifications.data || {};
+        const paymentPaidNotificationItems = paymentPaidNotificationData.items || [];
+        const paymentPaidNotificationPass = paymentPaidNotifications.response.ok &&
+          paymentPaidNotificationItems.some((item) => item.type === "new_order" && item.order_id === orderId) &&
+          !paymentPaidNotificationItems.some((item) => item.type === "payment_pending" && item.order_id === orderId);
+        log("付款确认后待确认付款通知自动消失", paymentPaidNotificationPass);
+        ok = ok && paymentPaidNotificationPass;
 
         const paymentRefundedSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
           method: "PATCH",
@@ -485,6 +520,14 @@ async function main() {
           (completedQuery.data?.data?.timeline || []).some((item) => item.step.includes(completedNote));
         log("后台完成状态同步到用户查询页", completedPass);
         ok = ok && completedPass;
+
+        const completedNotifications = await adminFetch(adminSession.cookie, "/api/admin/notifications");
+        const completedNotificationData = completedNotifications.data?.data || completedNotifications.data || {};
+        const completedNotificationItems = completedNotificationData.items || [];
+        const completedNotificationPass = completedNotifications.response.ok &&
+          !completedNotificationItems.some((item) => item.order_id === orderId);
+        log("订单完成后新订单通知自动消失", completedNotificationPass);
+        ok = ok && completedNotificationPass;
       }
     }
   } else {
