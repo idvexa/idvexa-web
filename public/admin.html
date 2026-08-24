@@ -74,6 +74,12 @@
         failed: "执行失败",
         cancelled: "已取消",
       };
+      const paymentStatusMap = {
+        unpaid: "待付款",
+        pending_confirmation: "待确认",
+        paid: "已付款",
+        refunded: "已退款",
+      };
 
       let lastNeedsHumanCount = 0;
 
@@ -148,6 +154,7 @@
           <p><strong>处理备注：</strong>${esc(order.progress || "暂无")}</p>
           <p><strong>服务：</strong>${esc(order.service_type)}</p>
           <p><strong>服务价格：</strong>¥${esc(order.amount ?? 29.9)}</p>
+          <p><strong>付款状态：</strong>${esc(order.payment_status_text || paymentStatusMap[order.payment_status] || "待付款")}</p>
           <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
           <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
           <section class="panel">
@@ -206,6 +213,14 @@
           <h4>内部备注</h4>
           <textarea id="internal_notes" rows="3" placeholder="内部使用">${order.internal_notes || ""}</textarea>
 
+          <label>付款状态
+            <select id="payment_status">
+              <option value="unpaid">待付款</option>
+              <option value="pending_confirmation">待确认</option>
+              <option value="paid">已付款</option>
+              <option value="refunded">已退款</option>
+            </select>
+          </label>
           <label>处理状态
             <select id="next-status">
               <option value="pending">待处理</option>
@@ -253,6 +268,7 @@
           </details>
         `;
         document.getElementById("next-status").value = order.status;
+        document.getElementById("payment_status").value = order.payment_status || "unpaid";
         document.getElementById("automation_status").value = order.automation_status || "";
         document.getElementById("current_step").value = order.current_step || "";
         const automationTestToggle = document.getElementById("automation-test-toggle");
@@ -312,6 +328,7 @@
           const payload = {
             status: document.getElementById("next-status").value,
             customer_message: document.getElementById("customer_message").value,
+            payment_status: document.getElementById("payment_status").value,
             internal_notes: document.getElementById("internal_notes").value,
             current_step: document.getElementById("current_step").value,
             automation_status: document.getElementById("automation_status").value,
@@ -347,7 +364,7 @@
             <div class="admin-row">
               <div>
                 <strong>${esc(item.order_number)}</strong>
-                <span>${esc(statusMap[item.status] || item.status)}</span>
+                <span>${esc(statusMap[item.status] || item.status)} · 付款：${esc(item.payment_status_text || paymentStatusMap[item.payment_status] || "待付款")}</span>
               </div>
               <div><strong>${esc(item.service_type)}</strong><span>${esc(item.target_region || "地区未填写")} · ¥${esc(item.amount ?? 29.9)}</span></div>
               <div><span>手机：${esc(item.phone || "未单独填写")}</span><span>邮箱：${esc(item.email || "未单独填写")}</span></div>

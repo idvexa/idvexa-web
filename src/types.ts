@@ -12,6 +12,15 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export type VisibilityType = "customer" | "internal";
 
+export const PAYMENT_STATUSES = [
+  "unpaid",
+  "pending_confirmation",
+  "paid",
+  "refunded",
+] as const;
+
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
 export const AUTOMATION_JOB_STATUSES = [
   "queued",
   "claimed",
@@ -79,6 +88,13 @@ export const orderProgressLabel: Record<OrderStatus, string> = {
   cancelled: "订单已取消，当前终止处理。",
 };
 
+export const paymentStatusLabel: Record<PaymentStatus, string> = {
+  unpaid: "待付款",
+  pending_confirmation: "待确认",
+  paid: "已付款",
+  refunded: "已退款",
+};
+
 export function getAutomationStatusLabel(status: string): string {
   return automationStatusLabel[status] || "执行中";
 }
@@ -91,8 +107,16 @@ export function getStatusLabel(status: OrderStatus): string {
   return statusLabel[status];
 }
 
+export function getPaymentStatusLabel(status: string | null | undefined): string {
+  return paymentStatusLabel[(status || "unpaid") as PaymentStatus] || "待付款";
+}
+
 export function isValidAutomationJobStatus(status: string): status is AutomationJobStatus {
   return AUTOMATION_JOB_STATUSES.includes(status as AutomationJobStatus);
+}
+
+export function isValidPaymentStatus(status: string): status is PaymentStatus {
+  return PAYMENT_STATUSES.includes(status as PaymentStatus);
 }
 
 export function isAutomationEligibleService(serviceType: string): boolean {
@@ -150,7 +174,7 @@ export interface OrderRecord {
   updated_at: string;
   completed_at: string | null;
   amount: number | null;
-  payment_status: string | null;
+  payment_status: PaymentStatus | null;
   payment_provider: string | null;
   internal_notes: string | null;
   automation_eligible: number;

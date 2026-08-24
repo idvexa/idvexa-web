@@ -81,6 +81,11 @@ async function main() {
   log("统一服务价格为 29.9 元", pricePass);
   ok = ok && pricePass;
 
+  const defaultPaymentPass = createResult.data?.data?.payment_status === "unpaid" &&
+    createResult.data?.data?.payment_status_text === "待付款";
+  log("新订单默认付款状态为待付款", defaultPaymentPass);
+  ok = ok && defaultPaymentPass;
+
   const orderNumber = createResult.data?.data?.order_number;
   const lookupCode = createResult.data?.data?.lookup_code;
 
@@ -92,6 +97,11 @@ async function main() {
   const queryPricePass = queryResult.data?.data?.price_cny === 29.9 && queryResult.data?.data?.currency === "CNY";
   log("客户查询接口显示 29.9 CNY", queryPricePass);
   ok = ok && queryPricePass;
+
+  const queryPaymentPass = queryResult.data?.data?.payment_status === "unpaid" &&
+    queryResult.data?.data?.payment_status_text === "待付款";
+  log("客户查询接口显示默认付款状态", queryPaymentPass);
+  ok = ok && queryPaymentPass;
 
   const publicContactHidden = !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "phone") &&
     !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "email");
@@ -198,6 +208,7 @@ async function main() {
       adminPageWithSession.text.includes('<option value="in_progress">处理中</option>') &&
       adminPageWithSession.text.includes('<option value="completed">已完成</option>') &&
       adminPageWithSession.text.includes('<option value="needs_human">异常</option>') &&
+      adminPageWithSession.text.includes('<option value="paid">已付款</option>') &&
       adminPageWithSession.text.includes("处理备注");
     log("后台支持待处理/处理中/已完成/异常和处理备注", adminStatusUiPass);
     ok = ok && adminStatusUiPass;
@@ -224,6 +235,10 @@ async function main() {
         const adminContactPass = adminOrder.phone === createPayload.phone && adminOrder.email === createPayload.email && adminOrder.amount === 29.9;
         log("后台清晰保存手机号、邮箱和 29.9 元价格", adminContactPass);
         ok = ok && adminContactPass;
+
+        const adminPaymentDefaultPass = adminOrder.payment_status === "unpaid" && adminOrder.payment_status_text === "待付款";
+        log("后台订单详情显示默认付款状态", adminPaymentDefaultPass);
+        ok = ok && adminPaymentDefaultPass;
 
         const beforeCount = orderEvents.length;
         const body = {
@@ -271,6 +286,64 @@ async function main() {
         const orderQueryPageTextPass = orderPage.text.includes("处理备注") && orderPage.text.includes("最近更新时间");
         log("用户查询页显示处理备注和最近更新时间", orderQueryPageTextPass);
         ok = ok && orderQueryPageTextPass;
+
+        const orderQueryPaymentTextPass = orderPage.text.includes("付款状态");
+        log("用户查询页显示付款状态字段", orderQueryPaymentTextPass);
+        ok = ok && orderQueryPaymentTextPass;
+
+        const invalidPayment = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ payment_status: "unknown_payment" }),
+        });
+        const invalidPaymentPass = invalidPayment.response.status === 400;
+        log("后台拒绝非法付款状态", invalidPaymentPass, `status=${invalidPayment.response.status}`);
+        ok = ok && invalidPaymentPass;
+
+        const paymentPendingSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ payment_status: "pending_confirmation" }),
+        });
+        const paymentPendingQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
+        const paymentPendingPass = paymentPendingSave.response.ok &&
+          paymentPendingQuery.response.ok &&
+          paymentPendingQuery.data?.data?.payment_status === "pending_confirmation" &&
+          paymentPendingQuery.data?.data?.payment_status_text === "待确认" &&
+          paymentPendingQuery.data?.data?.updated_at &&
+          (paymentPendingQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待付款 → 待确认"));
+        log("后台付款状态待确认同步到客户查询和事件日志", paymentPendingPass);
+        ok = ok && paymentPendingPass;
+
+        const paymentPaidSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ payment_status: "paid" }),
+        });
+        const paymentPaidQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
+        const paymentPaidPass = paymentPaidSave.response.ok &&
+          paymentPaidQuery.response.ok &&
+          paymentPaidQuery.data?.data?.payment_status === "paid" &&
+          paymentPaidQuery.data?.data?.payment_status_text === "已付款" &&
+          (paymentPaidQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待确认 → 已付款"));
+        log("后台付款状态已付款同步到客户查询和事件日志", paymentPaidPass);
+        ok = ok && paymentPaidPass;
+
+        const paymentRefundedSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ payment_status: "refunded" }),
+        });
+        const paymentRefundedQuery = await jsonFetch(
+          `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+        );
+        const paymentRefundedPass = paymentRefundedSave.response.ok &&
+          paymentRefundedQuery.response.ok &&
+          paymentRefundedQuery.data?.data?.payment_status === "refunded" &&
+          paymentRefundedQuery.data?.data?.payment_status_text === "已退款" &&
+          (paymentRefundedQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：已付款 → 已退款"));
+        log("后台付款状态已退款同步到客户查询和事件日志", paymentRefundedPass);
+        ok = ok && paymentRefundedPass;
 
         const processingNote = `${testMarker}_processing_note`;
         const processingSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {

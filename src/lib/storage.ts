@@ -9,6 +9,7 @@ import {
   ORDER_STATUSES,
   SERVICE_PRICE_CNY,
   getOrderProgressLabel,
+  getPaymentStatusLabel,
   getStatusLabel,
   isAutomationEligibleService,
   isValidAutomationJobStatus,
@@ -19,6 +20,7 @@ import {
   type OrderEventRecord,
   type OrderRecord,
   type OrderStatus,
+  type PaymentStatus,
   type VisibilityType,
 } from "../types";
 
@@ -269,6 +271,7 @@ export async function updateOrder(
   input: {
     status?: OrderStatus;
     customer_message?: string;
+    payment_status?: PaymentStatus;
     automation_status?: string;
     current_step?: string;
     needs_human?: boolean;
@@ -286,6 +289,7 @@ export async function updateOrder(
   const status = input.status;
   const statusChanged = typeof status === "string" && status !== order.status;
   const customerInput = typeof input.customer_message === "string" ? normalizeNotes(input.customer_message) : undefined;
+  const paymentStatusInput = typeof input.payment_status === "string" ? input.payment_status : undefined;
   const internalInput = typeof input.internal_notes === "string" ? normalizeNotes(input.internal_notes) : undefined;
   const requestedAutomationInput =
     typeof input.automation_status === "string" ? normalizeText(input.automation_status) : undefined;
@@ -312,6 +316,7 @@ export async function updateOrder(
   const changed = {
     status: statusChanged,
     customer_message: typeof finalCustomerMessage !== "undefined" && !isSameValue(finalCustomerMessage, order.customer_message),
+    payment_status: typeof paymentStatusInput !== "undefined" && paymentStatusInput !== (order.payment_status || "unpaid"),
     internal_notes: typeof finalInternalNotes !== "undefined" && !isSameValue(finalInternalNotes, order.internal_notes),
     automation_status: typeof automationInput !== "undefined" && !isSameValue(automationInput, order.automation_status),
     current_step: typeof currentStepInput !== "undefined" && !isSameValue(currentStepInput, order.current_step),
@@ -328,6 +333,7 @@ export async function updateOrder(
   if (
     !changed.status &&
     !changed.customer_message &&
+    !changed.payment_status &&
     !changed.internal_notes &&
     !changed.automation_status &&
     !changed.current_step &&
@@ -362,6 +368,10 @@ export async function updateOrder(
   if (typeof finalCustomerMessage !== "undefined") {
     updates.push("customer_message = ?");
     args.push(finalCustomerMessage);
+  }
+  if (typeof paymentStatusInput !== "undefined") {
+    updates.push("payment_status = ?");
+    args.push(paymentStatusInput);
   }
   if (typeof finalInternalNotes !== "undefined") {
     updates.push("internal_notes = ?");
@@ -403,6 +413,18 @@ export async function updateOrder(
       old_status: nextStatus,
       new_status: nextStatus,
       message: customerInput || "处理备注已清空。",
+      visibility: "customer",
+      created_at: now,
+    });
+  }
+
+  if (changed.payment_status && typeof paymentStatusInput !== "undefined") {
+    await appendOrderEvent(db, {
+      order_id: orderId,
+      event_type: "payment_status_update",
+      old_status: null,
+      new_status: null,
+      message: `付款状态更新：${getPaymentStatusLabel(order.payment_status)} → ${getPaymentStatusLabel(paymentStatusInput)}`,
       visibility: "customer",
       created_at: now,
     });

@@ -31,11 +31,14 @@ import { generateLookupHash, nowIso } from "./lib/crypto";
 import {
   getAutomationStatusLabel,
   getOrderProgressLabel,
+  getPaymentStatusLabel,
   getStatusLabel,
   SERVICE_PRICE_CNY,
   SERVICE_TYPES,
+  isValidPaymentStatus,
   type CreateOrderInput,
   type OrderStatus,
+  type PaymentStatus,
 } from "./types";
 
 interface Bindings {
@@ -81,6 +84,10 @@ function ok(c: any, data: unknown, init: ResponseInit = {}) {
 
 function statusText(status: string) {
   return getStatusLabel(status as OrderStatus) || "未知状态";
+}
+
+function paymentStatusText(status: string | null | undefined) {
+  return getPaymentStatusLabel(status);
 }
 
 function progressTextFromOrder(order: { status: OrderStatus; customer_message: string | null }): string {
@@ -253,6 +260,8 @@ app.post("/api/orders", async (c) => {
       currency: "CNY",
       status: "pending",
       status_text: statusText("pending"),
+      payment_status: "unpaid",
+      payment_status_text: paymentStatusText("unpaid"),
     });
   } catch (error) {
     console.error(error);
@@ -278,6 +287,8 @@ app.get("/api/orders/lookup", async (c) => {
     currency: "CNY",
     status: order.status,
     status_text: statusText(order.status),
+    payment_status: order.payment_status || "unpaid",
+    payment_status_text: paymentStatusText(order.payment_status),
     created_at: order.created_at,
     updated_at: order.updated_at,
     progress: progressTextFromOrder(order),
@@ -375,6 +386,8 @@ app.get("/api/admin/orders", async (c) => {
       contact_type: item.contact_type,
       contact_value: item.contact_value,
       amount: item.amount,
+      payment_status: item.payment_status || "unpaid",
+      payment_status_text: paymentStatusText(item.payment_status),
       status: item.status,
       status_text: statusText(item.status),
       created_at: item.created_at,
@@ -395,6 +408,8 @@ app.get("/api/admin/orders/:id", async (c) => {
     order: {
       ...order,
       status_text: statusText(order.status),
+      payment_status: order.payment_status || "unpaid",
+      payment_status_text: paymentStatusText(order.payment_status),
       automation_status_text: getAutomationStatusLabel(order.automation_status || ""),
       current_step_text: order.current_step || statusText(order.status),
       needs_human_text: order.needs_human ? "是" : "否",
@@ -427,6 +442,7 @@ app.patch("/api/admin/orders/:id", async (c) => {
   const payload: {
     status?: OrderStatus;
     customer_message?: string;
+    payment_status?: PaymentStatus;
     internal_notes?: string;
     automation_status?: string;
     current_step?: string;
@@ -440,6 +456,11 @@ app.patch("/api/admin/orders/:id", async (c) => {
     payload.status = body.status;
   }
   if (typeof body.customer_message === "string") payload.customer_message = text(body.customer_message);
+  if (typeof body.payment_status === "string") {
+    const paymentStatus = text(body.payment_status);
+    if (!isValidPaymentStatus(paymentStatus)) return fail(c, 400, "bad_request", "付款状态非法");
+    payload.payment_status = paymentStatus;
+  }
   if (typeof body.internal_notes === "string") payload.internal_notes = text(body.internal_notes);
   if (typeof body.automation_status === "string") payload.automation_status = text(body.automation_status);
   if (typeof body.current_step === "string") payload.current_step = text(body.current_step);
@@ -454,6 +475,8 @@ app.patch("/api/admin/orders/:id", async (c) => {
     id,
     status: updated.status,
     status_text: statusText(updated.status),
+    payment_status: updated.payment_status || "unpaid",
+    payment_status_text: paymentStatusText(updated.payment_status),
     updated_at: updated.updated_at,
   });
 });
