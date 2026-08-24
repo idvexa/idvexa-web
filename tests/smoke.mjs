@@ -86,6 +86,11 @@ async function main() {
   log("新订单默认付款状态为待付款", defaultPaymentPass);
   ok = ok && defaultPaymentPass;
 
+  const defaultPaymentQrPass = createResult.data?.data?.alipay_qr_url === null &&
+    createResult.data?.data?.wechat_qr_url === null;
+  log("未配置收款二维码时创建订单不返回支付宝/微信二维码", defaultPaymentQrPass);
+  ok = ok && defaultPaymentQrPass;
+
   const orderNumber = createResult.data?.data?.order_number;
   const lookupCode = createResult.data?.data?.lookup_code;
 
@@ -102,6 +107,11 @@ async function main() {
     queryResult.data?.data?.payment_status_text === "待付款";
   log("客户查询接口显示默认付款状态", queryPaymentPass);
   ok = ok && queryPaymentPass;
+
+  const queryPaymentQrPass = queryResult.data?.data?.alipay_qr_url === null &&
+    queryResult.data?.data?.wechat_qr_url === null;
+  log("未配置收款二维码时客户查询不返回支付宝/微信二维码", queryPaymentQrPass);
+  ok = ok && queryPaymentQrPass;
 
   const publicContactHidden = !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "phone") &&
     !Object.prototype.hasOwnProperty.call(queryResult.data?.data || {}, "email");
@@ -191,7 +201,9 @@ async function main() {
   const homePage = await jsonFetch("/");
   const homeFlowPass = homePage.response.ok && homePage.text.includes("统一服务价") &&
     homePage.text.includes('name="target_region"') && homePage.text.includes('name="phone"') &&
-    homePage.text.includes('name="email"');
+    homePage.text.includes('name="email"') && homePage.text.includes("付款方式暂未开放") &&
+    homePage.text.includes("支付宝") && homePage.text.includes("微信支付") &&
+    homePage.text.includes("/api/orders/payment-submitted");
   const homePricePass = homePage.text.includes("¥29.9") && homePage.text.includes("29.9 元");
   log("首页展示 29.9 元办理流程和双联系方式表单", homeFlowPass && homePricePass);
   ok = ok && homePricePass;
@@ -291,6 +303,11 @@ async function main() {
         log("用户查询页显示付款状态字段", orderQueryPaymentTextPass);
         ok = ok && orderQueryPaymentTextPass;
 
+        const orderQueryPaymentActionPass = orderPage.text.includes("付款方式暂未开放") &&
+          orderPage.text.includes("/api/orders/payment-submitted");
+        log("用户查询页未配置二维码时显示付款方式暂未开放", orderQueryPaymentActionPass);
+        ok = ok && orderQueryPaymentActionPass;
+
         const invalidPayment = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
           method: "PATCH",
           body: JSON.stringify({ payment_status: "unknown_payment" }),
@@ -299,21 +316,29 @@ async function main() {
         log("后台拒绝非法付款状态", invalidPaymentPass, `status=${invalidPayment.response.status}`);
         ok = ok && invalidPaymentPass;
 
-        const paymentPendingSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
-          method: "PATCH",
-          body: JSON.stringify({ payment_status: "pending_confirmation" }),
+        const userPaymentSubmit = await jsonFetch("/api/orders/payment-submitted", {
+          method: "POST",
+          body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode }),
         });
         const paymentPendingQuery = await jsonFetch(
           `/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
         );
-        const paymentPendingPass = paymentPendingSave.response.ok &&
+        const paymentPendingPass = userPaymentSubmit.response.ok &&
           paymentPendingQuery.response.ok &&
           paymentPendingQuery.data?.data?.payment_status === "pending_confirmation" &&
           paymentPendingQuery.data?.data?.payment_status_text === "待确认" &&
           paymentPendingQuery.data?.data?.updated_at &&
           (paymentPendingQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待付款 → 待确认"));
-        log("后台付款状态待确认同步到客户查询和事件日志", paymentPendingPass);
+        log("用户点击我已付款后进入待确认并记录事件", paymentPendingPass);
         ok = ok && paymentPendingPass;
+
+        const userPaymentRepeat = await jsonFetch("/api/orders/payment-submitted", {
+          method: "POST",
+          body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode }),
+        });
+        const userPaymentRepeatPass = userPaymentRepeat.response.status === 409;
+        log("待确认后用户不可重复提交付款确认", userPaymentRepeatPass, `status=${userPaymentRepeat.response.status}`);
+        ok = ok && userPaymentRepeatPass;
 
         const paymentPaidSave = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`, {
           method: "PATCH",

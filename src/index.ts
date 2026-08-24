@@ -52,6 +52,8 @@ interface Bindings {
   AUTOMATION_DRY_RUN?: string;
   AUTOMATION_LEASE_TTL_SECONDS?: string;
   LOOKUP_CODE_PEPPER?: string;
+  ALIPAY_QR_URL?: string;
+  WECHAT_QR_URL?: string;
 }
 
 type AppEnv = { Bindings: Bindings };
@@ -88,6 +90,15 @@ function statusText(status: string) {
 
 function paymentStatusText(status: string | null | undefined) {
   return getPaymentStatusLabel(status);
+}
+
+function paymentConfig(c: any) {
+  const alipayQrUrl = text(c.env.ALIPAY_QR_URL);
+  const wechatQrUrl = text(c.env.WECHAT_QR_URL);
+  return {
+    alipay_qr_url: alipayQrUrl || null,
+    wechat_qr_url: wechatQrUrl || null,
+  };
 }
 
 function progressTextFromOrder(order: { status: OrderStatus; customer_message: string | null }): string {
@@ -262,6 +273,7 @@ app.post("/api/orders", async (c) => {
       status_text: statusText("pending"),
       payment_status: "unpaid",
       payment_status_text: paymentStatusText("unpaid"),
+      ...paymentConfig(c),
     });
   } catch (error) {
     console.error(error);
@@ -289,6 +301,7 @@ app.get("/api/orders/lookup", async (c) => {
     status_text: statusText(order.status),
     payment_status: order.payment_status || "unpaid",
     payment_status_text: paymentStatusText(order.payment_status),
+    ...paymentConfig(c),
     created_at: order.created_at,
     updated_at: order.updated_at,
     progress: progressTextFromOrder(order),
@@ -297,6 +310,31 @@ app.get("/api/orders/lookup", async (c) => {
       step: entry.message,
       at: entry.created_at,
     })),
+  });
+});
+
+app.post("/api/orders/payment-submitted", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const orderNumber = text(body.order_number);
+  const lookupCode = text(body.lookup_code);
+  if (!orderNumber || !lookupCode) return fail(c, 400, "bad_request", "请填写订单号与查询码");
+
+  const hash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
+  const order = await getOrderByNumberAndLookup(c.env.DB, orderNumber, hash);
+  if (!order) return fail(c, 404, "not_found", "订单号或查询码错误");
+  if ((order.payment_status || "unpaid") !== "unpaid") {
+    return fail(c, 409, "payment_already_submitted", "当前付款状态不是待付款，请勿重复提交");
+  }
+
+  const updated = await updateOrder(c.env.DB, order.id, { payment_status: "pending_confirmation" });
+  return ok(c, {
+    order_number: updated.order_number,
+    amount: updated.amount ?? SERVICE_PRICE_CNY,
+    price_cny: updated.amount ?? SERVICE_PRICE_CNY,
+    currency: "CNY",
+    payment_status: updated.payment_status || "pending_confirmation",
+    payment_status_text: paymentStatusText(updated.payment_status),
+    updated_at: updated.updated_at,
   });
 });
 

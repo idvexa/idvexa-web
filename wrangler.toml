@@ -16,6 +16,8 @@ database_id = "067ba5f9-7ca3-4ee4-b8d1-468b1f38903c"
 ENVIRONMENT = "production"
 AUTOMATION_DRY_RUN = "true"
 AUTOMATION_LEASE_TTL_SECONDS = "90"
+ALIPAY_QR_URL = "/assets/payment/alipay.jpg"
+WECHAT_QR_URL = "/assets/payment/wechat.jpg"
 
 [triggers]
 crons = ["0 2 * * *"]

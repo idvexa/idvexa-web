@@ -54,6 +54,100 @@
         paid: '已付款',
         refunded: '已退款',
       };
+      const escapeHtml = (value) =>
+        String(value ?? "").replace(/[&<>"']/g, (c) =>
+          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]),
+        );
+
+      function renderPaymentPanel(data) {
+        const status = data.payment_status || 'unpaid';
+        if (status === 'pending_confirmation') {
+          return `
+            <div class="panel payment-panel">
+              <h4>付款信息</h4>
+              <p>应付金额：¥29.9（29.9 CNY）</p>
+              <p>付款状态：待确认。请勿重复提交，工作人员核对后会更新为已付款。</p>
+            </div>
+          `;
+        }
+        if (status !== 'unpaid') return '';
+        const methods = [
+          data.alipay_qr_url ? { key: 'alipay', label: '支付宝', qr: data.alipay_qr_url } : null,
+          data.wechat_qr_url ? { key: 'wechat', label: '微信支付', qr: data.wechat_qr_url } : null,
+        ].filter(Boolean);
+        if (!methods.length) {
+          return `
+            <div class="panel payment-panel">
+              <h4>付款信息</h4>
+              <p>应付金额：¥29.9（29.9 CNY）</p>
+              <p>付款方式暂未开放。工作人员确认后会告知付款方式。</p>
+            </div>
+          `;
+        }
+        const options = methods
+          .map((method, index) => `
+            <button class="btn secondary payment-method-option" type="button" data-payment-method="${method.key}" aria-pressed="${index === 0 ? 'true' : 'false'}">${method.label}</button>
+          `)
+          .join('');
+        const qrs = methods
+          .map((method, index) => `
+            <img class="payment-qr" data-payment-qr="${method.key}" src="${escapeHtml(method.qr)}" alt="${method.label}收款二维码" style="${index === 0 ? '' : 'display:none'}" />
+          `)
+          .join('');
+        return `
+          <div class="panel payment-panel">
+            <h4>付款信息</h4>
+            <p>应付金额：¥29.9（29.9 CNY）</p>
+            <div class="actions payment-methods">${options}</div>
+            <p>请按约定方式完成付款。付款后点击“我已付款”，工作人员会在后台核对并确认。</p>
+            ${qrs}
+            <button id="submit-payment-btn" class="btn" type="button">我已付款</button>
+            <p id="payment-submit-message" class="tip" aria-live="polite"></p>
+          </div>
+        `;
+      }
+
+      function bindPaymentMethodToggle() {
+        document.querySelectorAll('.payment-method-option').forEach((button) => {
+          button.addEventListener('click', () => {
+            const selected = button.dataset.paymentMethod;
+            document.querySelectorAll('.payment-method-option').forEach((item) => {
+              item.setAttribute('aria-pressed', item.dataset.paymentMethod === selected ? 'true' : 'false');
+            });
+            document.querySelectorAll('[data-payment-qr]').forEach((qr) => {
+              qr.style.display = qr.dataset.paymentQr === selected ? '' : 'none';
+            });
+          });
+        });
+      }
+
+      function bindPaymentSubmit(data, lookupCode) {
+        const paidBtn = document.getElementById('submit-payment-btn');
+        if (!paidBtn) return;
+        paidBtn.addEventListener('click', async () => {
+          paidBtn.disabled = true;
+          const message = document.getElementById('payment-submit-message');
+          message.textContent = '正在提交付款确认...';
+          const response = await fetch('/api/orders/payment-submitted', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              order_number: data.order_number,
+              lookup_code: lookupCode,
+            }),
+          }).then((r) => r.json().catch(() => null));
+          if (!response?.ok) {
+            paidBtn.disabled = false;
+            message.textContent = response?.error?.message || '提交失败，请稍后重试。';
+            return;
+          }
+          document.getElementById('payment-status-text').textContent = response.data.payment_status_text || '待确认';
+          const updatedAt = document.getElementById('updated-at-text');
+          if (updatedAt && response.data.updated_at) updatedAt.textContent = new Date(response.data.updated_at).toLocaleString();
+          paidBtn.remove();
+          message.textContent = '已提交付款确认，当前付款状态：待确认。工作人员核对后会更新为已付款。';
+        });
+      }
 
       btn.addEventListener('click', async () => {
         const orderNumber = document.getElementById('order-number').value.trim();
@@ -77,17 +171,20 @@
             <h3>订单：${data.order_number}</h3>
             <p>服务：${data.service_type}</p>
             <p>服务费用：¥${data.price_cny ?? data.amount ?? '29.9'}（${data.price_cny ?? data.amount ?? '29.9'} ${data.currency || 'CNY'}）</p>
-            <p>付款状态：<span class="status-tag">${data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款'}</span></p>
+            <p>付款状态：<span class="status-tag" id="payment-status-text">${data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款'}</span></p>
             <p>创建时间：${new Date(data.created_at).toLocaleString()}</p>
-            <p>最近更新时间：${new Date(data.updated_at).toLocaleString()}</p>
+            <p>最近更新时间：<span id="updated-at-text">${new Date(data.updated_at).toLocaleString()}</span></p>
             <p>当前状态：<span class="status-tag">${statusLabel[data.status] || data.status}</span></p>
             <p>处理备注：${data.processing_note || data.progress || '暂无处理备注'}</p>
           </div>
+          ${renderPaymentPanel(data)}
           <div class="panel">
             <h4>更新时间线</h4>
             <ul>${data.timeline.map((item) => `<li>${new Date(item.at).toLocaleString()} ${item.step}</li>`).join('')}</ul>
           </div>
         `;
+        bindPaymentMethodToggle();
+        bindPaymentSubmit(data, lookupCode);
       });
     </script>
   </body>
