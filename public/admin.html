@@ -11,7 +11,7 @@
     <div class="page-wrap">
       <header class="hero">
         <div class="brand">IDVexa</div>
-        <p class="sub">订单管理后台</p>
+        <p class="sub">运营管理中心</p>
         <div class="actions">
           <a class="btn" href="/">返回首页</a>
           <button class="btn secondary" id="notify-btn" type="button">开启提醒</button>
@@ -19,10 +19,29 @@
         </div>
       </header>
       <main>
-        <section id="summary" class="cards"></section>
-        <section class="panel">
-          <h3>订单列表</h3>
-          <div class="actions" style="margin-bottom: 8px;">
+        <section class="ops-heading">
+          <span class="eyebrow">OPERATIONS</span>
+          <h1>今日运营总览</h1>
+          <p>优先处理新订单和待确认付款，所有订单默认按最新提交时间排序。</p>
+        </section>
+        <section id="summary" class="ops-cards"></section>
+        <section class="panel orders-panel">
+          <div class="panel-heading">
+            <div>
+              <h3>订单列表</h3>
+              <p>可按状态快速筛选，也可以搜索订单号、手机号或邮箱。</p>
+            </div>
+            <strong id="order-count">0 条</strong>
+          </div>
+          <div class="quick-filters" id="quick-filters">
+            <button class="filter-chip active" type="button" data-status="" data-payment-status="" data-quick="">全部</button>
+            <button class="filter-chip" type="button" data-status="pending" data-payment-status="" data-quick="">待处理</button>
+            <button class="filter-chip" type="button" data-status="in_progress" data-payment-status="" data-quick="">处理中</button>
+            <button class="filter-chip" type="button" data-status="" data-payment-status="pending_confirmation" data-quick="">待确认付款</button>
+            <button class="filter-chip" type="button" data-status="completed" data-payment-status="" data-quick="">已完成</button>
+            <button class="filter-chip" type="button" data-status="needs_human" data-payment-status="" data-quick="">异常</button>
+          </div>
+          <div class="actions admin-filters">
             <input id="q" placeholder="搜索订单号 / 手机 / 邮箱 / 地区" />
             <select id="status">
               <option value="">全部状态</option>
@@ -34,6 +53,8 @@
               <option value="completed">已完成</option>
               <option value="cancelled">已取消</option>
             </select>
+            <input id="payment_status" type="hidden" />
+            <input id="quick" type="hidden" />
             <select id="service">
               <option value="">全部服务</option>
               <option>海外账户注册协助</option>
@@ -94,12 +115,15 @@
         const summary = document.getElementById("summary");
         summary.insertAdjacentHTML(
           "afterend",
-          `<section class="panel notification-panel" id="notification-panel" style="border:2px solid #f59e0b;background:#fff7ed;margin:18px 0;padding:16px;border-radius:18px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-              <h3 style="margin:0;">站内通知</h3>
-              <strong id="notification-count" style="font-size:24px;color:#b45309;">0 条未处理</strong>
+          `<section class="panel notification-panel" id="notification-panel">
+            <div class="panel-heading">
+              <div>
+                <span class="eyebrow">ALERTS</span>
+                <h3>未处理通知</h3>
+              </div>
+              <strong id="notification-count">0 条未处理</strong>
             </div>
-            <p id="notification-hint" style="margin:8px 0;color:#92400e;">暂无未处理通知</p>
+            <p id="notification-hint">暂无未处理通知</p>
             <div id="notification-list"></div>
           </section>`,
         );
@@ -117,7 +141,7 @@
           ? items
               .map(
                 (item) => `
-                  <button class="admin-row notification-item" type="button" data-order-id="${item.order_id}" style="width:100%;text-align:left;border-color:${item.priority === "high" ? "#f97316" : "#fed7aa"};">
+                  <button class="admin-row notification-item ${item.priority === "high" ? "high" : ""}" type="button" data-order-id="${item.order_id}">
                     <div>
                       <strong>${esc(item.title || notificationTypeMap[item.type] || "通知")}</strong>
                       <span>${esc(item.message || item.order_number)}</span>
@@ -145,6 +169,11 @@
           );
       }
 
+      function formatMoney(value) {
+        const amount = Number(value || 0);
+        return `¥${amount.toFixed(1).replace(/\.0$/, "")}`;
+      }
+
       function renderTimelineItems(items) {
         if (!items || !items.length) return "<p>暂无记录</p>";
         return `<ul>${items.map((item) => `<li>${esc(new Date(item.at).toLocaleString())} ${esc(item.message)}</li>`).join("")}</ul>`;
@@ -168,25 +197,42 @@
       async function loadSummary() {
         const data = await api("/api/admin/dashboard");
         const cards = [
-          ["今日新订单", data.today_new],
-          ["待处理订单", data.pending],
-          ["正在处理", data.in_progress],
-          ["等待客户", data.waiting_customer],
-          ["异常订单", data.needs_human],
-          ["今日完成", data.completed],
-          ["自动化待处理", data.automation_queued],
-          ["自动处理中", data.automation_running],
-          ["等待重试", data.automation_retry_wait],
-          ["自动化失败", data.automation_failed],
-          ["总订单", data.total],
+          {
+            label: "今日新订单",
+            value: Number(data.today_new || 0),
+            hint: "点击查看今天提交的订单",
+            filter: { status: "", payment_status: "", quick: "today_new" },
+          },
+          {
+            label: "待处理",
+            value: Number(data.pending || 0),
+            hint: "点击查看尚未开始处理的订单",
+            filter: { status: "pending", payment_status: "", quick: "" },
+          },
+          {
+            label: "待确认付款",
+            value: Number(data.payment_pending || 0),
+            hint: "点击查看用户已提交付款的订单",
+            filter: { status: "", payment_status: "pending_confirmation", quick: "" },
+          },
+          {
+            label: "今日已付款金额",
+            value: formatMoney(data.today_paid_amount),
+            hint: "点击查看今天确认已付款的订单",
+            filter: { status: "", payment_status: "", quick: "today_paid" },
+          },
         ];
         document.getElementById("summary").innerHTML = cards
-          .map(([label, value]) => `
-            <article class="card">
-              <h2>${label}</h2>
-              <p>${value}</p>
-            </article>`)
+          .map((card) => `
+            <button class="card metric-card" type="button" data-status="${card.filter.status}" data-payment-status="${card.filter.payment_status}" data-quick="${card.filter.quick}">
+              <span>${card.label}</span>
+              <strong>${card.value}</strong>
+              <small>${card.hint}</small>
+            </button>`)
           .join("");
+        document.querySelectorAll("#summary .metric-card").forEach((card) => {
+          card.addEventListener("click", () => applyFilter(card.dataset.status || "", card.dataset.paymentStatus || "", card.dataset.quick || ""));
+        });
         const needsHumanCount = Number(data.automation_needs_human || data.needs_human || 0);
         if (needsHumanCount > lastNeedsHumanCount && document.visibilityState === "visible" && "Notification" in window && Notification.permission === "granted") {
           new Notification("IDVexa 有新的人工任务", { body: `当前有 ${needsHumanCount} 个任务需要人工处理。` });
@@ -405,13 +451,37 @@
         });
       }
 
+      function updateFilterButtons() {
+        const status = document.getElementById("status").value;
+        const paymentStatus = document.getElementById("payment_status").value;
+        const quick = document.getElementById("quick").value;
+        document.querySelectorAll("#quick-filters .filter-chip").forEach((button) => {
+          const active =
+            (button.dataset.status || "") === status &&
+            (button.dataset.paymentStatus || "") === paymentStatus &&
+            (button.dataset.quick || "") === quick;
+          button.classList.toggle("active", active);
+        });
+      }
+
+      async function applyFilter(status = "", paymentStatus = "", quick = "") {
+        document.getElementById("status").value = status;
+        document.getElementById("payment_status").value = paymentStatus;
+        document.getElementById("quick").value = quick;
+        updateFilterButtons();
+        await loadOrders();
+      }
+
       async function loadOrders() {
         const params = new URLSearchParams({
           q: document.getElementById("q").value.trim(),
           status: document.getElementById("status").value,
+          payment_status: document.getElementById("payment_status").value,
+          quick: document.getElementById("quick").value,
           service: document.getElementById("service").value,
         });
         const items = await api(`/api/admin/orders?${params}`);
+        document.getElementById("order-count").textContent = `${items.length} 条`;
 
         if (!items.length) {
           document.getElementById("order-list").innerHTML = "<p>暂无订单</p>";
@@ -438,7 +508,20 @@
         });
       }
 
-      document.getElementById("search-btn").addEventListener("click", loadOrders);
+      document.getElementById("search-btn").addEventListener("click", () => {
+        updateFilterButtons();
+        loadOrders();
+      });
+      document.getElementById("status").addEventListener("change", () => {
+        document.getElementById("payment_status").value = "";
+        document.getElementById("quick").value = "";
+        updateFilterButtons();
+      });
+      document.querySelectorAll("#quick-filters .filter-chip").forEach((button) => {
+        button.addEventListener("click", () =>
+          applyFilter(button.dataset.status || "", button.dataset.paymentStatus || "", button.dataset.quick || ""),
+        );
+      });
       document.getElementById("notify-btn").addEventListener("click", async () => {
         if (!("Notification" in window)) {
           alert("当前浏览器不支持桌面提醒。");

@@ -581,10 +581,22 @@ app.use("/api/admin/*", async (c, next) => {
 
 app.get("/api/admin/dashboard", async (c) => {
   const counts = await getDashboardCounts(c.env.DB);
+  const today = nowIso().slice(0, 10);
+  const paymentStats = await c.env.DB
+    .prepare(
+      `select
+        sum(case when payment_status = 'pending_confirmation' then 1 else 0 end) as payment_pending,
+        coalesce(sum(case when payment_status = 'paid' and substr(updated_at, 1, 10) = ? then amount else 0 end), 0) as today_paid_amount
+       from orders`,
+    )
+    .bind(today)
+    .first<{ payment_pending: number | null; today_paid_amount: number | null }>();
   return ok(c, {
     total: counts.total,
     today_new: counts.today_new,
     pending: counts.pending,
+    payment_pending: Number(paymentStats?.payment_pending || 0),
+    today_paid_amount: Number(paymentStats?.today_paid_amount || 0),
     in_review: counts.in_review,
     in_progress: counts.in_progress,
     waiting_customer: counts.waiting_customer,
@@ -617,17 +629,27 @@ app.get("/api/admin/notifications", async (c) => {
 app.get("/api/admin/orders", async (c) => {
   const q = text(c.req.query("q"));
   const status = text(c.req.query("status")) as OrderStatus;
+  const payment_status = text(c.req.query("payment_status")) as PaymentStatus;
   const service_type = text(c.req.query("service"));
+  const quick = text(c.req.query("quick"));
   const sort = c.req.query("sort") === "asc" ? "asc" : "desc";
 
   if (status && !isValidOrderStatus(status)) {
     return fail(c, 400, "bad_request", "状态参数非法");
   }
+  if (payment_status && !isValidPaymentStatus(payment_status)) {
+    return fail(c, 400, "bad_request", "付款状态参数非法");
+  }
+  if (quick && quick !== "today_new" && quick !== "today_paid") {
+    return fail(c, 400, "bad_request", "快捷筛选参数非法");
+  }
 
   const orders = await listAdminOrders(c.env.DB, {
     q: q || undefined,
     status: status || undefined,
+    payment_status: payment_status || undefined,
     service_type: service_type || undefined,
+    quick: quick === "today_new" || quick === "today_paid" ? quick : undefined,
     sort,
     limit: 200,
   });

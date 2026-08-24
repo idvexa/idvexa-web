@@ -235,9 +235,14 @@ async function main() {
       adminPageWithSession.text.includes('<option value="completed">已完成</option>') &&
       adminPageWithSession.text.includes('<option value="needs_human">异常</option>') &&
       adminPageWithSession.text.includes('<option value="paid">已付款</option>') &&
-      adminPageWithSession.text.includes("站内通知") &&
+      adminPageWithSession.text.includes("今日运营总览") &&
+      adminPageWithSession.text.includes("今日新订单") &&
+      adminPageWithSession.text.includes("待确认付款") &&
+      adminPageWithSession.text.includes("今日已付款金额") &&
+      adminPageWithSession.text.includes('data-payment-status="pending_confirmation"') &&
+      adminPageWithSession.text.includes("未处理通知") &&
       adminPageWithSession.text.includes("处理备注");
-    log("后台支持待处理/处理中/已完成/异常、通知和处理备注", adminStatusUiPass);
+    log("后台支持运营首页、快速筛选、通知和处理备注", adminStatusUiPass);
     ok = ok && adminStatusUiPass;
 
     const orderList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
@@ -391,6 +396,25 @@ async function main() {
         log("用户已提交付款后后台通知显示待确认付款", paymentPendingNotificationPass);
         ok = ok && paymentPendingNotificationPass;
 
+        const dashboardAfterPaymentPending = await adminFetch(adminSession.cookie, "/api/admin/dashboard");
+        const dashboardData = dashboardAfterPaymentPending.data?.data || dashboardAfterPaymentPending.data || {};
+        const pendingPaymentFilter = await adminFetch(
+          adminSession.cookie,
+          `/api/admin/orders?payment_status=pending_confirmation&q=${encodeURIComponent(orderNumber || "")}`,
+        );
+        const pendingPaymentFilterData = Array.isArray(pendingPaymentFilter.data?.data)
+          ? pendingPaymentFilter.data.data
+          : (Array.isArray(pendingPaymentFilter.data) ? pendingPaymentFilter.data : []);
+        const opsDashboardPass = dashboardAfterPaymentPending.response.ok &&
+          Number(dashboardData.today_new || 0) >= 1 &&
+          Number(dashboardData.pending || 0) >= 1 &&
+          Number(dashboardData.payment_pending || 0) >= 1 &&
+          typeof dashboardData.today_paid_amount === "number" &&
+          pendingPaymentFilter.response.ok &&
+          pendingPaymentFilterData.some((item) => item.order_number === orderNumber && item.payment_status === "pending_confirmation");
+        log("后台运营首页统计和待确认付款筛选可用", opsDashboardPass);
+        ok = ok && opsDashboardPass;
+
         const userPaymentRepeat = await jsonFetch("/api/orders/payment-submitted", {
           method: "POST",
           body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode, payment_provider: "alipay" }),
@@ -423,6 +447,18 @@ async function main() {
           (paymentPaidQuery.data?.data?.timeline || []).some((item) => item.step.includes("付款状态更新：待确认 → 已付款"));
         log("后台付款状态已付款同步到客户查询和事件日志", paymentPaidPass);
         ok = ok && paymentPaidPass;
+
+        const todayPaidFilter = await adminFetch(
+          adminSession.cookie,
+          `/api/admin/orders?quick=today_paid&q=${encodeURIComponent(orderNumber || "")}`,
+        );
+        const todayPaidFilterData = Array.isArray(todayPaidFilter.data?.data)
+          ? todayPaidFilter.data.data
+          : (Array.isArray(todayPaidFilter.data) ? todayPaidFilter.data : []);
+        const todayPaidFilterPass = todayPaidFilter.response.ok &&
+          todayPaidFilterData.some((item) => item.order_number === orderNumber && item.payment_status === "paid" && item.amount === 29.9);
+        log("后台今日已付款快捷筛选可用", todayPaidFilterPass);
+        ok = ok && todayPaidFilterPass;
 
         const paymentPaidNotifications = await adminFetch(adminSession.cookie, "/api/admin/notifications");
         const paymentPaidNotificationData = paymentPaidNotifications.data?.data || paymentPaidNotifications.data || {};

@@ -29,7 +29,9 @@ import {
 export interface ListAdminOrdersOptions {
   q?: string;
   status?: OrderStatus;
+  payment_status?: PaymentStatus;
   service_type?: string;
+  quick?: "today_new" | "today_paid";
   sort?: "asc" | "desc";
   limit?: number;
 }
@@ -487,6 +489,22 @@ export async function listAdminOrders(db: D1Database, options: ListAdminOrdersOp
   if (options.status) {
     filters.push("status = ?");
     binds.push(options.status);
+  }
+
+  if (options.payment_status) {
+    filters.push("payment_status = ?");
+    binds.push(options.payment_status);
+  }
+
+  if (options.quick === "today_new") {
+    filters.push("substr(created_at, 1, 10) = ?");
+    binds.push(new Date().toISOString().slice(0, 10));
+  }
+
+  if (options.quick === "today_paid") {
+    filters.push("payment_status = 'paid'");
+    filters.push("substr(updated_at, 1, 10) = ?");
+    binds.push(new Date().toISOString().slice(0, 10));
   }
 
   if (options.service_type) {
