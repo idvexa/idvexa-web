@@ -32,6 +32,7 @@ export interface ListAdminOrdersOptions {
   payment_status?: PaymentStatus;
   service_type?: string;
   quick?: "today_new" | "today_paid";
+  archived?: boolean;
   sort?: "asc" | "desc";
   limit?: number;
 }
@@ -476,9 +477,46 @@ export async function updateOrder(
   return updated;
 }
 
+export async function setOrderArchived(db: D1Database, orderId: number, archived: boolean): Promise<OrderRecord> {
+  const order = await getOrderById(db, orderId);
+  if (!order) {
+    throw new Error("订单不存在");
+  }
+
+  const alreadyArchived = Boolean(order.archived_at);
+  if (alreadyArchived === archived) {
+    return order;
+  }
+
+  const now = new Date().toISOString();
+  const nextArchivedAt = archived ? now : null;
+  await db.batch([
+    db.prepare("update orders set archived_at=?, updated_at=? where id=?").bind(nextArchivedAt, now, orderId),
+    db
+      .prepare(
+        "insert into order_events(order_id,event_type,old_status,new_status,message,visibility,created_at) values(?,?,?,?,?,?,?)",
+      )
+      .bind(
+        orderId,
+        archived ? "order_archived" : "order_unarchived",
+        order.status,
+        order.status,
+        archived ? "管理员已将订单归档，订单历史数据和事件日志继续保留。" : "管理员已恢复归档订单，订单重新进入日常运营列表。",
+        "internal",
+        now,
+      ),
+  ]);
+
+  const updated = await getOrderById(db, orderId);
+  if (!updated) throw new Error("更新失败");
+  return updated;
+}
+
 export async function listAdminOrders(db: D1Database, options: ListAdminOrdersOptions = {}): Promise<OrderRecord[]> {
   const filters: string[] = [];
   const binds: unknown[] = [];
+
+  filters.push(options.archived ? "archived_at is not null" : "archived_at is null");
 
   if (options.q) {
     filters.push("(order_number like ? OR contact_value like ? OR phone like ? OR email like ? OR service_type like ? OR target_region like ?)");
@@ -525,7 +563,7 @@ export async function listAdminNotifications(db: D1Database, options: { limit?: 
   const rows = await db
     .prepare(
       `select * from orders
-       where status not in ('completed','cancelled') or payment_status = 'pending_confirmation'
+       where archived_at is null and (status not in ('completed','cancelled') or payment_status = 'pending_confirmation')
        order by updated_at desc
        limit ?`,
     )
@@ -596,25 +634,33 @@ function resultChanges(result: D1Result<unknown>): number {
 
 export async function getDashboardCounts(db: D1Database): Promise<Record<string, number>> {
   const result: Record<string, number> = {};
-  const total = await db.prepare("select count(*) as c from orders").first<{ c: number }>();
+  const total = await db.prepare("select count(*) as c from orders where archived_at is null").first<{ c: number }>();
   result.total = Number(total?.c || 0);
+  const archived = await db.prepare("select count(*) as c from orders where archived_at is not null").first<{ c: number }>();
+  result.archived = Number(archived?.c || 0);
 
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).toISOString();
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0).toISOString();
   const today = await db
-    .prepare("select count(*) as c from orders where created_at >= ? and created_at < ?")
+    .prepare("select count(*) as c from orders where archived_at is null and created_at >= ? and created_at < ?")
     .bind(start, end)
     .first<{ c: number }>();
   result.today_new = Number(today?.c || 0);
 
   for (const status of ORDER_STATUSES) {
-    const row = await db.prepare("select count(*) as c from orders where status = ?").bind(status).first<{ c: number }>();
+    const row = await db.prepare("select count(*) as c from orders where archived_at is null and status = ?").bind(status).first<{ c: number }>();
     result[status] = Number(row?.c || 0);
   }
 
   const jobs = await db
-    .prepare("select status, count(*) as c from automation_jobs group by status")
+    .prepare(
+      `select j.status, count(*) as c
+       from automation_jobs j
+       join orders o on o.id = j.order_id
+       where o.archived_at is null
+       group by j.status`,
+    )
     .all<{ status: string; c: number }>();
   for (const status of AUTOMATION_JOB_STATUSES) result[`automation_${status}`] = 0;
   for (const row of jobs.results || []) {
@@ -622,11 +668,21 @@ export async function getDashboardCounts(db: D1Database): Promise<Record<string,
   }
 
   const leaseAlert = await db
-    .prepare("select count(*) as c from automation_jobs where status in ('claimed','running') and lease_expires_at is not null and lease_expires_at <= ?")
+    .prepare(
+      `select count(*) as c
+       from automation_jobs j
+       join orders o on o.id = j.order_id
+       where o.archived_at is null and j.status in ('claimed','running') and j.lease_expires_at is not null and j.lease_expires_at <= ?`,
+    )
     .bind(now.toISOString())
     .first<{ c: number }>();
   const waitingAlert = await db
-    .prepare("select count(*) as c from automation_jobs where status = 'waiting_customer' and updated_at <= ?")
+    .prepare(
+      `select count(*) as c
+       from automation_jobs j
+       join orders o on o.id = j.order_id
+       where o.archived_at is null and j.status = 'waiting_customer' and j.updated_at <= ?`,
+    )
     .bind(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString())
     .first<{ c: number }>();
   result.automation_lease_alerts = Number(leaseAlert?.c || 0);

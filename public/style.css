@@ -325,12 +325,23 @@ body {
 }
 
 .quick-action-panel h4,
-.quick-action-panel p {
+.quick-action-panel p,
+.archive-action-panel h4,
+.archive-action-panel p {
   margin-top: 0;
 }
 
-.quick-action-panel p {
+.quick-action-panel p,
+.archive-action-panel p {
   color: var(--muted);
+}
+
+.archive-action-panel {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #e6d3a8;
+  border-radius: 14px;
+  background: #fffaf0;
 }
 
 .quick-action-grid,

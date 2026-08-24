@@ -194,6 +194,7 @@ export interface OrderRecord {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  archived_at: string | null;
   amount: number | null;
   payment_status: PaymentStatus | null;
   payment_provider: PaymentProvider | null;

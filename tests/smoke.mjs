@@ -338,6 +338,9 @@ async function main() {
       adminPageWithSession.text.includes("未处理通知") &&
       adminPageWithSession.text.includes("系统状态") &&
       adminPageWithSession.text.includes("/api/admin/system-status") &&
+      adminPageWithSession.text.includes("查看归档订单") &&
+      adminPageWithSession.text.includes("历史订单管理") &&
+      adminPageWithSession.text.includes("/api/admin/orders/${id}/archive") &&
       adminPageWithSession.text.includes("处理备注");
     log("后台支持运营首页、复制、快捷操作、通知和处理备注", adminStatusUiPass);
     ok = ok && adminStatusUiPass;
@@ -391,7 +394,73 @@ async function main() {
         log("后台通知显示未处理新订单", newOrderNotificationPass);
         ok = ok && newOrderNotificationPass;
 
-        const beforeCount = orderEvents.length;
+        const dashboardBeforeArchive = await adminFetch(adminSession.cookie, "/api/admin/dashboard");
+        const dashboardBeforeArchiveData = dashboardBeforeArchive.data?.data || dashboardBeforeArchive.data || {};
+        const archiveOrder = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}/archive`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        const archiveDetail = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`);
+        const archivedOrder = archiveDetail.data?.order || archiveDetail.data?.data?.order || {};
+        const archivedEvents = Array.isArray(archiveDetail.data?.timeline)
+          ? archiveDetail.data.timeline
+          : (Array.isArray(archiveDetail.data?.data?.timeline) ? archiveDetail.data.data.timeline : []);
+        const archivedActiveList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
+        const archivedActiveData = Array.isArray(archivedActiveList.data?.data)
+          ? archivedActiveList.data.data
+          : (Array.isArray(archivedActiveList.data) ? archivedActiveList.data : []);
+        const archivedOnlyList = await adminFetch(adminSession.cookie, `/api/admin/orders?archived=1&q=${encodeURIComponent(orderNumber || "")}`);
+        const archivedOnlyData = Array.isArray(archivedOnlyList.data?.data)
+          ? archivedOnlyList.data.data
+          : (Array.isArray(archivedOnlyList.data) ? archivedOnlyList.data : []);
+        const notificationsAfterArchive = await adminFetch(adminSession.cookie, "/api/admin/notifications");
+        const notificationsAfterArchiveData = notificationsAfterArchive.data?.data || notificationsAfterArchive.data || {};
+        const dashboardAfterArchive = await adminFetch(adminSession.cookie, "/api/admin/dashboard");
+        const dashboardAfterArchiveData = dashboardAfterArchive.data?.data || dashboardAfterArchive.data || {};
+        const archivePass = archiveOrder.response.ok &&
+          archiveOrder.data?.data?.archived === true &&
+          archivedOrder.archived === true &&
+          Boolean(archivedOrder.archived_at) &&
+          archivedEvents.some((item) => item.event_type === "order_archived" && item.visibility === "internal") &&
+          !archivedActiveData.some((item) => item.order_number === orderNumber) &&
+          archivedOnlyData.some((item) => item.order_number === orderNumber && item.archived === true) &&
+          !(notificationsAfterArchiveData.items || []).some((item) => item.order_id === orderId) &&
+          Number(dashboardAfterArchiveData.today_new || 0) === Math.max(0, Number(dashboardBeforeArchiveData.today_new || 0) - 1) &&
+          Number(dashboardAfterArchiveData.pending || 0) === Math.max(0, Number(dashboardBeforeArchiveData.pending || 0) - 1);
+        log("归档订单保留数据但退出日常列表、通知和统计", archivePass);
+        ok = ok && archivePass;
+
+        const restoreOrder = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}/unarchive`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        const restoredDetail = await adminFetch(adminSession.cookie, `/api/admin/orders/${orderId}`);
+        const restoredOrder = restoredDetail.data?.order || restoredDetail.data?.data?.order || {};
+        const restoredEvents = Array.isArray(restoredDetail.data?.timeline)
+          ? restoredDetail.data.timeline
+          : (Array.isArray(restoredDetail.data?.data?.timeline) ? restoredDetail.data.data.timeline : []);
+        const restoredActiveList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
+        const restoredActiveData = Array.isArray(restoredActiveList.data?.data)
+          ? restoredActiveList.data.data
+          : (Array.isArray(restoredActiveList.data) ? restoredActiveList.data : []);
+        const restoredOnlyList = await adminFetch(adminSession.cookie, `/api/admin/orders?archived=1&q=${encodeURIComponent(orderNumber || "")}`);
+        const restoredOnlyData = Array.isArray(restoredOnlyList.data?.data)
+          ? restoredOnlyList.data.data
+          : (Array.isArray(restoredOnlyList.data) ? restoredOnlyList.data : []);
+        const restoreNotifications = await adminFetch(adminSession.cookie, "/api/admin/notifications");
+        const restoreNotificationData = restoreNotifications.data?.data || restoreNotifications.data || {};
+        const restorePass = restoreOrder.response.ok &&
+          restoreOrder.data?.data?.archived === false &&
+          restoredOrder.archived === false &&
+          restoredOrder.archived_at === null &&
+          restoredEvents.some((item) => item.event_type === "order_unarchived" && item.visibility === "internal") &&
+          restoredActiveData.some((item) => item.order_number === orderNumber && item.archived === false) &&
+          !restoredOnlyData.some((item) => item.order_number === orderNumber) &&
+          (restoreNotificationData.items || []).some((item) => item.type === "new_order" && item.order_id === orderId);
+        log("恢复归档订单重新进入日常列表和通知", restorePass);
+        ok = ok && restorePass;
+
+        const beforeCount = restoredEvents.length;
         const body = {
           status: adminOrder.status,
           customer_message: adminOrder.customer_message || "",

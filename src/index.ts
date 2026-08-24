@@ -18,6 +18,7 @@ import {
   listAdminOrders,
   listAdminNotifications,
   markOrderAutomationTest,
+  setOrderArchived,
   failAutomationJob,
   requeueAutomationJob,
   reportAutomationProgress,
@@ -975,12 +976,14 @@ app.get("/api/admin/dashboard", async (c) => {
       `select
         sum(case when payment_status = 'pending_confirmation' then 1 else 0 end) as payment_pending,
         coalesce(sum(case when payment_status = 'paid' and substr(updated_at, 1, 10) = ? then amount else 0 end), 0) as today_paid_amount
-       from orders`,
+       from orders
+       where archived_at is null`,
     )
     .bind(today)
     .first<{ payment_pending: number | null; today_paid_amount: number | null }>();
   return ok(c, {
     total: counts.total,
+    archived: counts.archived,
     today_new: counts.today_new,
     pending: counts.pending,
     payment_pending: Number(paymentStats?.payment_pending || 0),
@@ -1027,6 +1030,7 @@ app.get("/api/admin/orders", async (c) => {
   const payment_status = text(c.req.query("payment_status")) as PaymentStatus;
   const service_type = text(c.req.query("service"));
   const quick = text(c.req.query("quick"));
+  const archived = text(c.req.query("archived"));
   const sort = c.req.query("sort") === "asc" ? "asc" : "desc";
 
   if (status && !isValidOrderStatus(status)) {
@@ -1038,6 +1042,9 @@ app.get("/api/admin/orders", async (c) => {
   if (quick && quick !== "today_new" && quick !== "today_paid") {
     return fail(c, 400, "bad_request", "快捷筛选参数非法");
   }
+  if (archived && archived !== "1" && archived !== "true") {
+    return fail(c, 400, "bad_request", "归档筛选参数非法");
+  }
 
   const orders = await listAdminOrders(c.env.DB, {
     q: q || undefined,
@@ -1045,6 +1052,7 @@ app.get("/api/admin/orders", async (c) => {
     payment_status: payment_status || undefined,
     service_type: service_type || undefined,
     quick: quick === "today_new" || quick === "today_paid" ? quick : undefined,
+    archived: archived === "1" || archived === "true",
     sort,
     limit: 200,
   });
@@ -1066,6 +1074,8 @@ app.get("/api/admin/orders", async (c) => {
       payment_provider_text: paymentProviderText(item.payment_provider),
       status: item.status,
       status_text: statusText(item.status),
+      archived_at: item.archived_at || null,
+      archived: Boolean(item.archived_at),
       created_at: item.created_at,
       updated_at: item.updated_at,
     })),
@@ -1083,6 +1093,7 @@ app.get("/api/admin/orders/:id", async (c) => {
   return ok(c, {
     order: {
       ...order,
+      archived: Boolean(order.archived_at),
       status_text: statusText(order.status),
       payment_status: order.payment_status || "unpaid",
       payment_status_text: paymentStatusText(order.payment_status),
@@ -1107,6 +1118,38 @@ app.get("/api/admin/orders/:id", async (c) => {
       at: item.created_at,
     })),
   });
+});
+
+app.post("/api/admin/orders/:id/archive", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "订单ID非法");
+  try {
+    const updated = await setOrderArchived(c.env.DB, id, true);
+    return ok(c, {
+      id,
+      archived: Boolean(updated.archived_at),
+      archived_at: updated.archived_at || null,
+      updated_at: updated.updated_at,
+    });
+  } catch {
+    return fail(c, 404, "not_found", "订单不存在");
+  }
+});
+
+app.post("/api/admin/orders/:id/unarchive", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "订单ID非法");
+  try {
+    const updated = await setOrderArchived(c.env.DB, id, false);
+    return ok(c, {
+      id,
+      archived: Boolean(updated.archived_at),
+      archived_at: updated.archived_at || null,
+      updated_at: updated.updated_at,
+    });
+  } catch {
+    return fail(c, 404, "not_found", "订单不存在");
+  }
 });
 
 app.patch("/api/admin/orders/:id", async (c) => {
