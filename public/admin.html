@@ -501,7 +501,10 @@
         }
 
         async function runQuickAction(successText, overrides) {
-          await saveDetailPayload(detailPayload(overrides));
+          await saveDetailPayload({
+            internal_notes: document.getElementById("internal_notes").value,
+            ...overrides,
+          });
           alert(successText);
         }
 
