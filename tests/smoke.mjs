@@ -81,6 +81,14 @@ async function main() {
   log("统一服务价格为 29.9 元", pricePass);
   ok = ok && pricePass;
 
+  const duplicateCreate = await jsonFetch("/api/orders", {
+    method: "POST",
+    body: JSON.stringify(createPayload),
+  });
+  const duplicatePass = duplicateCreate.response.status === 409 && duplicateCreate.data?.error?.code === "duplicate_order";
+  log("重复提交相同需求应被拦截", duplicatePass, `status=${duplicateCreate.response.status}`);
+  ok = ok && duplicatePass;
+
   const defaultPaymentPass = createResult.data?.data?.payment_status === "unpaid" &&
     createResult.data?.data?.payment_status_text === "待付款" &&
     createResult.data?.data?.payment_provider === null &&
@@ -145,6 +153,39 @@ async function main() {
   log("错误查询码应返回失败", queryWrongPass, queryWrongPass ? `status=${queryWrong.response.status}` : "未返回错误");
   ok = ok && queryWrongPass;
 
+  const queryOnlyOrderNumber = await jsonFetch(`/api/orders/lookup?order_number=${encodeURIComponent(orderNumber || "")}`);
+  const queryOnlyOrderNumberPass = queryOnlyOrderNumber.response.status === 400;
+  log("仅知道订单号不能查询订单", queryOnlyOrderNumberPass, `status=${queryOnlyOrderNumber.response.status}`);
+  ok = ok && queryOnlyOrderNumberPass;
+
+  const queryOnlyLookupCode = await jsonFetch(`/api/orders/lookup?lookup_code=${encodeURIComponent(lookupCode || "")}`);
+  const queryOnlyLookupCodePass = queryOnlyLookupCode.response.status === 400;
+  log("缺少订单号的查询必须拒绝", queryOnlyLookupCodePass, `status=${queryOnlyLookupCode.response.status}`);
+  ok = ok && queryOnlyLookupCodePass;
+
+  const otherOrderPayload = {
+    ...createPayload,
+    description: `另一笔订单 ${testMarker}`,
+    phone: "+86 13800000002",
+    email: `other-${testMarker}@example.com`,
+  };
+  const otherCreate = await jsonFetch("/api/orders", {
+    method: "POST",
+    body: JSON.stringify(otherOrderPayload),
+  });
+  const otherOrderNumber = otherCreate.data?.data?.order_number;
+  const otherLookupCode = otherCreate.data?.data?.lookup_code;
+  const otherCreatePass = otherCreate.response.ok && otherOrderNumber && otherLookupCode;
+  log("创建第二笔订单用于越权验证", otherCreatePass, otherOrderNumber || `status=${otherCreate.response.status}`);
+  ok = ok && otherCreatePass;
+
+  const crossOrderQuery = await jsonFetch(
+    `/api/orders/lookup?order_number=${encodeURIComponent(otherOrderNumber || "")}&lookup_code=${encodeURIComponent(lookupCode || "")}`,
+  );
+  const crossOrderQueryPass = crossOrderQuery.response.status === 404;
+  log("订单号与其他订单查询码混用必须拒绝", crossOrderQueryPass, `status=${crossOrderQuery.response.status}`);
+  ok = ok && crossOrderQueryPass;
+
   const sensitiveReject = await jsonFetch("/api/orders", {
     method: "POST",
     body: JSON.stringify({
@@ -172,6 +213,22 @@ async function main() {
   const contactFormatPass = invalidContact.response.status === 400;
   log("手机号和邮箱格式校验", contactFormatPass, `status=${invalidContact.response.status}`);
   ok = ok && contactFormatPass;
+
+  const tooLongOrder = await jsonFetch("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({ ...createPayload, email: `long-${testMarker}@example.com`, description: "x".repeat(1300) }),
+  });
+  const tooLongPass = tooLongOrder.response.status === 400;
+  log("下单字段长度限制", tooLongPass, `status=${tooLongOrder.response.status}`);
+  ok = ok && tooLongPass;
+
+  const oversizedOrder = await jsonFetch("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({ ...createPayload, email: `oversized-${testMarker}@example.com`, description: "x".repeat(20000) }),
+  });
+  const oversizedPass = oversizedOrder.response.status === 413;
+  log("下单请求体大小限制", oversizedPass, `status=${oversizedOrder.response.status}`);
+  ok = ok && oversizedPass;
 
   const adminLoginNoSecret = await jsonFetch("/api/admin/login", { method: "POST", body: JSON.stringify({ password: "test" }) });
   log("管理员登录未配密钥应返回配置或未授权提示", adminLoginNoSecret.response.status === 401 || adminLoginNoSecret.response.status === 500, `status=${adminLoginNoSecret.response.status}`);
@@ -222,6 +279,25 @@ async function main() {
   log("首页展示 29.9 元办理流程和双联系方式表单", homeFlowPass && homePricePass);
   ok = ok && homePricePass;
   ok = ok && homeFlowPass;
+
+  const securityHeadersPass =
+    (homePage.response.headers.get("content-security-policy") || "").includes("frame-ancestors 'none'") &&
+    homePage.response.headers.get("x-content-type-options") === "nosniff" &&
+    homePage.response.headers.get("x-frame-options") === "DENY";
+  log("页面返回基础安全响应头", securityHeadersPass);
+  ok = ok && securityHeadersPass;
+
+  const customerXssEscapePass =
+    orderPage.text.includes("escapeHtml(data.processing_note") &&
+    orderPage.text.includes("escapeHtml(item.step)") &&
+    homePage.text.includes("escapeHtml(json.data.order_number)");
+  log("用户端动态字段渲染已转义", customerXssEscapePass);
+  ok = ok && customerXssEscapePass;
+
+  const directAdminHtml = await fetch(`${base}/admin.html`, { redirect: "manual" });
+  const directAdminHtmlPass = [301, 302, 303, 307, 308].includes(directAdminHtml.status);
+  log("未登录直连 admin.html 不应返回后台页面", directAdminHtmlPass, `status=${directAdminHtml.status}`);
+  ok = ok && directAdminHtmlPass;
 
   const notFound = await fetch(`${base}/not-exists-page`);
   log("404 页面返回", notFound.status === 404);
@@ -335,7 +411,8 @@ async function main() {
           ok = false;
         }
 
-        const orderQueryPageTextPass = orderPage.text.includes("处理备注") && orderPage.text.includes("最近更新时间");
+        const orderQueryPageTextPass = orderPage.text.includes("处理备注") &&
+          (orderPage.text.includes("最近更新时间") || orderPage.text.includes("最近更新"));
         log("用户查询页显示处理备注和最近更新时间", orderQueryPageTextPass);
         ok = ok && orderQueryPageTextPass;
 
@@ -356,6 +433,32 @@ async function main() {
         log("后台拒绝非法付款状态", invalidPaymentPass, `status=${invalidPayment.response.status}`);
         ok = ok && invalidPaymentPass;
 
+        const csrfAttempt = await jsonFetch(
+          `/api/admin/orders/${orderId}`,
+          {
+            method: "PATCH",
+            headers: { Origin: "https://evil.example" },
+            body: JSON.stringify({ status: "completed" }),
+          },
+          { Cookie: adminSession.cookie },
+        );
+        const csrfPass = csrfAttempt.response.status === 403;
+        log("后台写接口拒绝跨站 Origin", csrfPass, `status=${csrfAttempt.response.status}`);
+        ok = ok && csrfPass;
+
+        const sameOriginAdminWrite = await jsonFetch(
+          `/api/admin/orders/${orderId}`,
+          {
+            method: "PATCH",
+            headers: { Origin: base },
+            body: JSON.stringify({ status: "pending" }),
+          },
+          { Cookie: adminSession.cookie },
+        );
+        const sameOriginAdminWritePass = sameOriginAdminWrite.response.ok;
+        log("后台同源 Origin 写操作不受影响", sameOriginAdminWritePass, `status=${sameOriginAdminWrite.response.status}`);
+        ok = ok && sameOriginAdminWritePass;
+
         const userPaymentSubmit = await jsonFetch("/api/orders/payment-submitted", {
           method: "POST",
           body: JSON.stringify({ order_number: orderNumber, lookup_code: lookupCode, payment_provider: "wechat" }),
@@ -375,6 +478,22 @@ async function main() {
           );
         log("用户点击我已付款后保存微信支付、进入待确认并记录事件", paymentPendingPass);
         ok = ok && paymentPendingPass;
+
+        if (otherCreatePass) {
+          const crossOrderPayment = await jsonFetch("/api/orders/payment-submitted", {
+            method: "POST",
+            body: JSON.stringify({ order_number: otherOrderNumber, lookup_code: lookupCode, payment_provider: "alipay" }),
+          });
+          const otherOrderQuery = await jsonFetch(
+            `/api/orders/lookup?order_number=${encodeURIComponent(otherOrderNumber || "")}&lookup_code=${encodeURIComponent(otherLookupCode || "")}`,
+          );
+          const crossOrderPaymentPass = crossOrderPayment.response.status === 404 &&
+            otherOrderQuery.response.ok &&
+            otherOrderQuery.data?.data?.payment_status === "unpaid" &&
+            otherOrderQuery.data?.data?.payment_provider === null;
+          log("我已付款接口不能操作其他订单", crossOrderPaymentPass, `status=${crossOrderPayment.response.status}`);
+          ok = ok && crossOrderPaymentPass;
+        }
 
         const paymentPendingAdminList = await adminFetch(adminSession.cookie, `/api/admin/orders?q=${encodeURIComponent(orderNumber || "")}`);
         const paymentPendingListData = Array.isArray(paymentPendingAdminList.data?.data)

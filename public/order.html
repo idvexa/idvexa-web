@@ -83,7 +83,7 @@
       function renderPaymentPanel(data) {
         const status = data.payment_status || 'unpaid';
         if (status === 'pending_confirmation') {
-          const provider = data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '已选择';
+          const provider = escapeHtml(data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '已选择');
           return `
             <div class="panel payment-panel">
               <h4>付款信息</h4>
@@ -204,26 +204,26 @@
           <div class="panel order-summary-card">
             <div class="summary-topline">
               <span class="status-tag">订单已找到</span>
-              <strong>${statusLabel[data.status] || data.status}</strong>
+              <strong>${escapeHtml(statusLabel[data.status] || data.status)}</strong>
             </div>
-            <h3>${data.order_number}</h3>
+            <h3>${escapeHtml(data.order_number)}</h3>
             <div class="result-grid">
-              <p><span>服务</span><strong>${data.service_type}</strong></p>
-              <p><span>服务费用</span><strong>¥${data.price_cny ?? data.amount ?? '29.9'}（${data.price_cny ?? data.amount ?? '29.9'} ${data.currency || 'CNY'}）</strong></p>
-              <p><span>付款状态</span><strong id="payment-status-text">${data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款'}</strong></p>
-              <p><span>付款方式</span><strong id="payment-provider-text">${data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '尚未选择'}</strong></p>
+              <p><span>服务</span><strong>${escapeHtml(data.service_type)}</strong></p>
+              <p><span>服务费用</span><strong>¥${escapeHtml(data.price_cny ?? data.amount ?? '29.9')}（${escapeHtml(data.price_cny ?? data.amount ?? '29.9')} ${escapeHtml(data.currency || 'CNY')}）</strong></p>
+              <p><span>付款状态</span><strong id="payment-status-text">${escapeHtml(data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款')}</strong></p>
+              <p><span>付款方式</span><strong id="payment-provider-text">${escapeHtml(data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '尚未选择')}</strong></p>
               <p><span>创建时间</span><strong>${new Date(data.created_at).toLocaleString()}</strong></p>
               <p><span>最近更新</span><strong id="updated-at-text">${new Date(data.updated_at).toLocaleString()}</strong></p>
             </div>
             <div class="progress-note">
               <span>处理备注</span>
-              <p>${data.processing_note || data.progress || '暂无处理备注'}</p>
+              <p>${escapeHtml(data.processing_note || data.progress || '暂无处理备注')}</p>
             </div>
           </div>
           ${renderPaymentPanel(data)}
           <div class="panel">
             <h4>更新时间线</h4>
-            <ul class="clean-timeline">${data.timeline.map((item) => `<li><span>${new Date(item.at).toLocaleString()}</span><strong>${item.step}</strong></li>`).join('')}</ul>
+            <ul class="clean-timeline">${data.timeline.map((item) => `<li><span>${new Date(item.at).toLocaleString()}</span><strong>${escapeHtml(item.step)}</strong></li>`).join('')}</ul>
           </div>
         `;
         bindPaymentMethodToggle();

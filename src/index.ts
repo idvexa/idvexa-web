@@ -65,6 +65,11 @@ type AppEnv = { Bindings: Bindings };
 
 const app = new Hono<AppEnv>();
 
+app.use("*", async (c, next) => {
+  await next();
+  setSecurityHeaders(c);
+});
+
 interface ApiError {
   code: string;
   message: string;
@@ -74,6 +79,19 @@ interface ApiError {
 const sensitiveInput = /密码|账号密码|验证码|2fa|two-factor|恢复密钥|银行卡|身份证/i;
 const phonePattern = /^\+?[0-9\s()\-]{6,24}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_JSON_BODY_BYTES = 16 * 1024;
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+const fieldLengthLimits: Partial<Record<keyof CreateOrderInput, number>> = {
+  service_type: 60,
+  device_type: 80,
+  target_region: 40,
+  issue_type: 120,
+  error_message: 300,
+  description: 1200,
+  phone: 24,
+  email: 254,
+};
 
 function text(value: unknown): string {
   return String(value ?? "").trim();
@@ -87,6 +105,139 @@ function fail(c: any, status: number, code: string, message: string, details?: s
 
 function ok(c: any, data: unknown, init: ResponseInit = {}) {
   return c.json({ ok: true, data }, init);
+}
+
+function clientIp(c: any): string {
+  const forwarded = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "";
+  return text(forwarded.split(",")[0]) || "unknown";
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function memoryRateLimit(c: any, bucket: string, limit: number, windowSeconds: number) {
+  const now = Date.now();
+  if (rateLimitBuckets.size > 1000) {
+    for (const [key, value] of rateLimitBuckets.entries()) {
+      if (value.resetAt <= now) rateLimitBuckets.delete(key);
+    }
+  }
+  const key = `${bucket}:${clientIp(c)}`;
+  const current = rateLimitBuckets.get(key);
+  if (!current || current.resetAt <= now) {
+    rateLimitBuckets.set(key, { count: 1, resetAt: now + windowSeconds * 1000 });
+    return null;
+  }
+  current.count += 1;
+  if (current.count > limit) {
+    return fail(c, 429, "rate_limited", "请求过于频繁，请稍后再试");
+  }
+  return null;
+}
+
+async function rateLimit(c: any, bucket: string, limit: number, windowSeconds: number) {
+  const now = Math.floor(Date.now() / 1000);
+  const resetAt = now + windowSeconds;
+  const ip = clientIp(c);
+  const clientId = await sha256Hex(ip);
+  const key = `${bucket}:${clientId}`;
+
+  if (!c.env?.DB) return memoryRateLimit(c, bucket, limit, windowSeconds);
+
+  try {
+    const row = (await c.env.DB
+      .prepare(
+        `insert into rate_limits (rate_key, bucket, client_id, count, reset_at, updated_at)
+         values (?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+         on conflict(rate_key) do update set
+           count = case when rate_limits.reset_at <= ? then 1 else rate_limits.count + 1 end,
+           reset_at = case when rate_limits.reset_at <= ? then excluded.reset_at else rate_limits.reset_at end,
+           updated_at = CURRENT_TIMESTAMP
+         returning count, reset_at`,
+      )
+      .bind(key, bucket, clientId, resetAt, now, now)
+      .first()) as { count: number | string; reset_at: number | string } | null;
+    const count = Number(row?.count || 1);
+    if (count > limit) {
+      const retryAfter = Math.max(1, Number(row?.reset_at || resetAt) - now);
+      c.header("Retry-After", String(retryAfter));
+      return fail(c, 429, "rate_limited", "请求过于频繁，请稍后再试");
+    }
+    return null;
+  } catch (error) {
+    logServerError("rate_limit_failed", error, { bucket });
+    return memoryRateLimit(c, bucket, limit, windowSeconds);
+  }
+}
+
+function requireSameOrigin(c: any) {
+  const method = c.req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return null;
+  const requestOrigin = new URL(c.req.url).origin;
+  const origin = text(c.req.header("origin"));
+  if (origin && origin !== requestOrigin) return fail(c, 403, "forbidden", "请求来源不被允许");
+  const referer = text(c.req.header("referer"));
+  if (referer) {
+    try {
+      if (new URL(referer).origin !== requestOrigin) return fail(c, 403, "forbidden", "请求来源不被允许");
+    } catch {
+      return fail(c, 403, "forbidden", "请求来源不被允许");
+    }
+  }
+  return null;
+}
+
+async function readJsonBody(c: any): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; response: Response }> {
+  const lengthHeader = text(c.req.header("content-length"));
+  const contentLength = lengthHeader ? Number(lengthHeader) : 0;
+  if (Number.isFinite(contentLength) && contentLength > MAX_JSON_BODY_BYTES) {
+    return { ok: false, response: fail(c, 413, "payload_too_large", "提交内容过大，请精简后再试") };
+  }
+  const value = (await c.req.json().catch(() => ({}))) as unknown;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: true, value: {} };
+  return { ok: true, value: value as Record<string, unknown> };
+}
+
+function logServerError(label: string, error: unknown, context: Record<string, unknown> = {}) {
+  console.error(label, {
+    ...context,
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+function applySecurityHeaders(headers: Headers) {
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "same-origin");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set(
+    "Content-Security-Policy",
+    "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; connect-src 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+  );
+}
+
+function setSecurityHeaders(c: any) {
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "same-origin");
+  c.header("X-Frame-Options", "DENY");
+  c.header(
+    "Content-Security-Policy",
+    "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; connect-src 'self'; form-action 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+  );
+}
+
+function secureResponse(response: Response): Response {
+  const headers = new Headers(response.headers);
+  applySecurityHeaders(headers);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function statusText(status: string) {
@@ -301,6 +452,10 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
     errors.push("服务类型不在允许范围内");
   }
 
+  for (const [key, max] of Object.entries(fieldLengthLimits) as Array<[keyof CreateOrderInput, number]>) {
+    if (text(payload[key]).length > max) errors.push(`${key} 长度过长`);
+  }
+
   if (text(payload.phone) && !phonePattern.test(text(payload.phone))) errors.push("手机号格式不正确");
   if (text(payload.email) && !emailPattern.test(text(payload.email))) errors.push("邮箱格式不正确");
 
@@ -314,12 +469,13 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
 async function renderAsset(c: any, path: string) {
   if (!c.env.ASSETS) return fail(c, 500, "assets_not_configured", "ASSETS 未配置");
   const url = new URL(path, c.req.url);
-  return c.env.ASSETS.fetch(
+  const response = await c.env.ASSETS.fetch(
     new Request(url.toString(), {
       method: "GET",
       headers: c.req.raw.headers,
     }),
   );
+  return secureResponse(response);
 }
 
 async function isConfiguredAdmin(c: any): Promise<boolean> {
@@ -332,7 +488,7 @@ async function ensureAdminSecret(c: any) {
       c,
       500,
       "admin_not_configured",
-      "管理员密码与会话密钥未配置，请先设置 ADMIN_LOGIN_SECRET 与 ADMIN_SESSION_SECRET。",
+      "后台暂不可用，请稍后再试。",
     );
   }
   return null;
@@ -392,18 +548,26 @@ app.get("/admin", async (c) => {
   if (!(await checkAdminSession(c))) return c.redirect("/admin/login");
   return renderAsset(c, "/admin.html");
 });
+app.get("/admin.html", async (c) => {
+  if (!(await checkAdminSession(c))) return c.redirect("/admin/login");
+  return renderAsset(c, "/admin.html");
+});
 
 app.use("/api/*", async (c, next) => {
   try {
     await next();
   } catch (err) {
-    console.error(err);
+    logServerError("api_server_error", err);
     return fail(c, 500, "server_error", "服务器异常，请稍后重试");
   }
 });
 
 app.post("/api/diagnosis", async (c) => {
-  const payload = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const limited = await rateLimit(c, "diagnosis", 60, 60);
+  if (limited) return limited;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const payload = json.value;
   const input = {
     service_type: text(payload.service_type),
     device_type: text(payload.device_type),
@@ -414,11 +578,18 @@ app.post("/api/diagnosis", async (c) => {
   if (!input.device_type || !input.target_region || !input.issue_type || !input.error_message) {
     return fail(c, 400, "bad_request", "缺少诊断必填字段");
   }
+  if (input.device_type.length > 80 || input.target_region.length > 40 || input.issue_type.length > 120 || input.error_message.length > 300) {
+    return fail(c, 400, "bad_request", "诊断内容过长，请精简后再试");
+  }
   return ok(c, diagnosisProvider.diagnose(input));
 });
 
 app.post("/api/orders", async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as Partial<CreateOrderInput>;
+  const limited = await rateLimit(c, "orders:create", 30, 600);
+  if (limited) return limited;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value as Partial<CreateOrderInput>;
   const errors = validateOrder(body);
   if (errors.length) return fail(c, 400, "bad_request", errors.join("；"));
 
@@ -435,6 +606,18 @@ app.post("/api/orders", async (c) => {
   const lookupCode = await createLookupCode();
   const lookupCodeHash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
   try {
+    const duplicateWindowStart = new Date(Date.now() - 60 * 1000).toISOString();
+    const duplicate = await c.env.DB
+      .prepare(
+        `select id from orders
+         where phone = ? and email = ? and service_type = ? and target_region = ?
+           and issue_type = ? and error_message = ? and description = ? and created_at >= ?
+         order by id desc limit 1`,
+      )
+      .bind(phone, email, input.service_type, input.target_region, input.issue_type, input.error_message, input.description, duplicateWindowStart)
+      .first<{ id: number }>();
+    if (duplicate) return fail(c, 409, "duplicate_order", "刚刚已提交过相同需求，请勿重复提交");
+
     const { id, order_number, created_at } = await createOrder(c.env.DB, input, lookupCodeHash, nowIso());
     queueRealtimeNotification(c, {
       type: "new_order",
@@ -464,15 +647,18 @@ app.post("/api/orders", async (c) => {
     ...paymentConfig(c),
     });
   } catch (error) {
-    console.error(error);
+    logServerError("create_order_failed", error);
     return fail(c, 500, "server_error", "创建订单失败");
   }
 });
 
 app.get("/api/orders/lookup", async (c) => {
+  const limited = await rateLimit(c, "orders:lookup", 80, 600);
+  if (limited) return limited;
   const order_number = text(c.req.query("order_number"));
   const lookup_code = text(c.req.query("lookup_code"));
   if (!order_number || !lookup_code) return fail(c, 400, "bad_request", "请填写订单号与查询码");
+  if (order_number.length > 32 || lookup_code.length > 32) return fail(c, 400, "bad_request", "订单号或查询码格式不正确");
 
   const hash = await generateLookupHash(lookup_code, c.env.LOOKUP_CODE_PEPPER || "");
   const order = await getOrderByNumberAndLookup(c.env.DB, order_number, hash);
@@ -504,11 +690,16 @@ app.get("/api/orders/lookup", async (c) => {
 });
 
 app.post("/api/orders/payment-submitted", async (c) => {
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const limited = await rateLimit(c, "orders:payment", 40, 600);
+  if (limited) return limited;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const orderNumber = text(body.order_number);
   const lookupCode = text(body.lookup_code);
   const paymentProvider = text(body.payment_provider);
   if (!orderNumber || !lookupCode) return fail(c, 400, "bad_request", "请填写订单号与查询码");
+  if (orderNumber.length > 32 || lookupCode.length > 32) return fail(c, 400, "bad_request", "订单号或查询码格式不正确");
   if (!isValidPaymentProvider(paymentProvider)) return fail(c, 400, "bad_request", "请选择支付宝或微信支付");
 
   const hash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");
@@ -548,17 +739,23 @@ app.post("/api/orders/payment-submitted", async (c) => {
 });
 
 app.post("/api/admin/login", async (c) => {
+  const limited = await rateLimit(c, "admin:login", 10, 600);
+  if (limited) return limited;
   const configErr = await ensureAdminSecret(c);
   if (configErr) return configErr;
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const password = text(body.password);
   if (!password) return fail(c, 400, "bad_request", "请输入管理员登录凭证");
-  if (password !== c.env.ADMIN_LOGIN_SECRET) return fail(c, 401, "unauthorized", "登录失败");
+  if (!constantTimeEquals(password, c.env.ADMIN_LOGIN_SECRET || "")) return fail(c, 401, "unauthorized", "登录失败");
   await createAdminSession(c);
   return ok(c, { logged_in: true });
 });
 
 app.post("/api/admin/logout", (c) => {
+  const originErr = requireSameOrigin(c);
+  if (originErr) return originErr;
   destroyAdminSession(c);
   return ok(c, { ok: true });
 });
@@ -576,6 +773,8 @@ app.use("/api/admin/*", async (c, next) => {
   if (configErr) return configErr;
   const adminErr = await requireAdmin(c);
   if (adminErr) return adminErr;
+  const originErr = requireSameOrigin(c);
+  if (originErr) return originErr;
   await next();
 });
 
@@ -721,7 +920,9 @@ app.patch("/api/admin/orders/:id", async (c) => {
   const order = await getOrderById(c.env.DB, id);
   if (!order) return fail(c, 404, "not_found", "订单不存在");
 
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const payload: {
     status?: OrderStatus;
     customer_message?: string;
@@ -776,7 +977,9 @@ app.post("/api/admin/orders/:id/automation-test", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "订单ID非法");
   if (c.env.AUTOMATION_DRY_RUN === "false") return fail(c, 409, "dry_run_required", "只有 AUTOMATION_DRY_RUN=true 才能标记测试任务");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const enabled = typeof body.automation_test === "boolean" ? body.automation_test : body.enabled !== false;
   const requestedMode = typeof body.executor_mode === "string" ? text(body.executor_mode) : "";
   const expectedMode = enabled ? "test" : "production";
@@ -830,7 +1033,9 @@ app.post("/api/admin/automation/jobs/:id/requeue", async (c) => {
 app.post("/api/admin/automation/jobs/:id/needs-human", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   try {
     const result = await transitionAutomationToNeedsHuman(c.env.DB, id, null, text(body.reason) || "管理员标记需要人工处理。", true);
     return ok(c, { job: automationJobView(result.job), changed: result.changed });
@@ -862,7 +1067,9 @@ app.get("/api/automation/jobs", async (c) => {
 app.post("/api/automation/jobs/claim", async (c) => {
   const tokenErr = requireAutomationToken(c);
   if (tokenErr) return tokenErr;
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id) || "worker";
   const requestedLease = typeof body.lease_seconds === "number" ? String(body.lease_seconds) : c.env.AUTOMATION_LEASE_TTL_SECONDS;
   const requestedOrderId = typeof body.order_id === "number" && Number.isInteger(body.order_id) ? body.order_id : undefined;
@@ -880,7 +1087,9 @@ app.post("/api/automation/jobs/:id/heartbeat", async (c) => {
   if (tokenErr) return tokenErr;
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id);
   if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
   try {
@@ -896,7 +1105,9 @@ app.post("/api/automation/jobs/:id/progress", async (c) => {
   if (tokenErr) return tokenErr;
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id);
   if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
   try {
@@ -919,7 +1130,9 @@ app.post("/api/automation/jobs/:id/waiting-customer", async (c) => {
   if (tokenErr) return tokenErr;
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id);
   if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
   try {
@@ -952,7 +1165,9 @@ app.post("/api/automation/jobs/:id/needs-human", async (c) => {
   if (tokenErr) return tokenErr;
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id);
   if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
   try {
@@ -968,7 +1183,9 @@ app.post("/api/automation/jobs/:id/complete", async (c) => {
   if (tokenErr) return tokenErr;
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id);
   if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
   try {
@@ -984,7 +1201,9 @@ app.post("/api/automation/jobs/:id/fail", async (c) => {
   if (tokenErr) return tokenErr;
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const runnerId = text(body.runner_id);
   if (!runnerId) return fail(c, 400, "bad_request", "runner_id 为必填项");
   const errorCode = text(body.error_code) || "EXECUTOR_INTERNAL_ERROR";
@@ -1009,7 +1228,9 @@ app.patch("/api/automation/jobs/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
 
-  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const json = await readJsonBody(c);
+  if (!json.ok) return json.response;
+  const body = json.value;
   const payload: Record<string, unknown> = {};
 
   if (typeof body.status === "string") payload.status = text(body.status);

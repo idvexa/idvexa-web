@@ -271,7 +271,7 @@
         if (response?.ok) {
           diag.innerHTML = `
             <strong>建议：</strong>
-            <p>${response.data.suggested_automation_step}</p>
+            <p>${escapeHtml(response.data.suggested_automation_step)}</p>
           `;
           if (response.data.recommend_human) {
             diag.innerHTML += "<p>该问题建议在客户确认后进行人工处理。</p>";
@@ -310,12 +310,12 @@
             <span class="status-tag">提交成功</span>
             <h3>订单已创建，请保存查询信息</h3>
             <div class="result-grid">
-              <p><span>订单号</span><strong>${json.data.order_number}</strong></p>
-              <p><span>查询码</span><strong>${json.data.lookup_code}</strong></p>
-              <p><span>应付金额</span><strong>¥${json.data.price_cny}（${json.data.price_cny} ${json.data.currency}）</strong></p>
-              <p><span>当前状态</span><strong>${json.data.status_text}</strong></p>
-              <p><span>付款状态</span><strong id="payment-status-text">${json.data.payment_status_text || "待付款"}</strong></p>
-              <p><span>付款方式</span><strong id="payment-provider-text">${json.data.payment_provider_text || "尚未选择"}</strong></p>
+              <p><span>订单号</span><strong>${escapeHtml(json.data.order_number)}</strong></p>
+              <p><span>查询码</span><strong>${escapeHtml(json.data.lookup_code)}</strong></p>
+              <p><span>应付金额</span><strong>¥${escapeHtml(json.data.price_cny)}（${escapeHtml(json.data.price_cny)} ${escapeHtml(json.data.currency)}）</strong></p>
+              <p><span>当前状态</span><strong>${escapeHtml(json.data.status_text)}</strong></p>
+              <p><span>付款状态</span><strong id="payment-status-text">${escapeHtml(json.data.payment_status_text || "待付款")}</strong></p>
+              <p><span>付款方式</span><strong id="payment-provider-text">${escapeHtml(json.data.payment_provider_text || "尚未选择")}</strong></p>
             </div>
             <p class="muted-text">后续可凭订单号和查询码查看处理进度、付款状态和时间线。</p>
           </div>
