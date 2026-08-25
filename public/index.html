@@ -6,13 +6,13 @@
     <title>IDVexa - 海外数字服务助手</title>
     <meta
       name="description"
-      content="IDVexa 海外数字服务助手，支持提交需求并自动生成订单，查询订单进度。"
+      content="IDVexa 海外账户注册协助，支持提交需求并自动生成订单，查询办理进度。"
     />
     <link rel="canonical" href="https://idvexa.xyz/" />
     <meta property="og:title" content="IDVexa" />
     <meta
       property="og:description"
-      content="海外账户注册协助、App Store/应用问题、地区设置与维修问题排查。"
+      content="海外账户注册协助，提交目标地区、苹果设备和联系方式后进入人工审核。"
     />
     <meta property="og:url" content="https://idvexa.xyz/" />
     <meta property="og:type" content="website" />
@@ -32,9 +32,9 @@
         <div class="hero-grid">
           <div class="hero-copy">
             <span class="eyebrow">人工协助 · 先提交后处理</span>
-            <h1>海外账号、App Store 和地区设置问题，交给我们梳理处理。</h1>
+            <h1>海外账户注册协助，选择目标地区后提交办理需求。</h1>
             <p class="hero-lead">
-              选择目标地区，留下手机号和邮箱，提交后后台会生成订单并进入人工审核。全程可用订单号和查询码查看进度。
+              服务固定为海外账户注册协助，选择目标地区，留下手机号和邮箱，提交后进入人工审核。全程可用订单号和查询码查看进度。
             </p>
             <div class="hero-actions">
               <a class="btn" href="#order-form">立即提交需求</a>
@@ -50,7 +50,7 @@
             <ul>
               <li>不需要先付款即可提交</li>
               <li>付款状态和订单状态可查询</li>
-              <li>请勿提交密码或验证码</li>
+              <li>请勿提交密码或恢复密钥</li>
             </ul>
           </aside>
         </div>
@@ -63,18 +63,14 @@
             <h2 id="process-title">三步完成提交，进度随时查询</h2>
           </div>
           <div class="process-grid">
-            <article><b>01</b><strong>选择服务和目标地区</strong><span>确认要处理的问题类型，以及希望办理的地区。</span></article>
-            <article><b>02</b><strong>填写联系方式和问题</strong><span>手机号、邮箱用于工作人员沟通和进度确认。</span></article>
+            <article><b>01</b><strong>确认服务和目标地区</strong><span>服务固定为海外账户注册协助，按国家/地区列表选择目标地区。</span></article>
+            <article><b>02</b><strong>选择地区并填写联系方式</strong><span>手机号、邮箱用于工作人员沟通和进度确认。</span></article>
             <article><b>03</b><strong>保存订单号与查询码</strong><span>提交成功后可查看付款状态、处理备注和时间线。</span></article>
           </div>
         </section>
 
         <section class="service-strip user-section" aria-label="支持的服务">
           <span>海外账户注册协助</span>
-          <span>注册失败处理</span>
-          <span>App Store / 应用问题</span>
-          <span>地区设置问题</span>
-          <span>问题诊断</span>
         </section>
 
         <section class="form-card order-entry-card" id="order-form">
@@ -82,44 +78,175 @@
             <div>
               <span class="eyebrow">提交办理需求</span>
               <h3>填写订单信息</h3>
-              <p>信息越完整，工作人员越容易判断下一步处理方式。</p>
+              <p>只需填写目标地区、使用设备、手机号和邮箱，工作人员会在后台处理。</p>
             </div>
             <span class="price-pill">¥29.9 / 单</span>
           </div>
-          <p class="safe-note">安全提醒：不要提交密码、验证码、恢复密钥等敏感信息。</p>
+          <p class="safe-note">安全提醒：不要提交密码、恢复密钥等敏感信息。</p>
           <form id="form" class="stacked-form">
             <div class="field-grid">
               <label>
                 服务类型
-                <select name="service_type" required>
-                  <option>海外账户注册协助</option>
-                  <option>注册失败处理</option>
-                  <option>App Store / 应用问题</option>
-                  <option>地区设置问题</option>
-                  <option>其他问题</option>
-                  <option>问题诊断</option>
-                </select>
+                <input type="hidden" name="service_type" value="海外账户注册协助" />
+                <div class="fixed-field" aria-label="服务类型">海外账户注册协助</div>
               </label>
               <label>
                 目标地区
                 <select name="target_region" required>
-                  <option value="">请选择目标地区</option>
-                  <option>美国</option>
-                  <option>日本</option>
-                  <option>中国香港</option>
-                  <option>中国台湾</option>
-                  <option>新加坡</option>
-                  <option>加拿大</option>
-                  <option>英国</option>
-                  <option>澳大利亚</option>
-                  <option>欧盟地区</option>
-                  <option>其他地区</option>
+                  <option value="">请选择国家/地区</option>
+                  <option value="Bahrain">Bahrain</option>
+                  <option value="البحرين">البحرين</option>
+                  <option value="Botswana">Botswana</option>
+                  <option value="Cameroun">Cameroun</option>
+                  <option value="R&#233;publique Centrafricaine">R&#233;publique Centrafricaine</option>
+                  <option value="C&#244;te d&#39;Ivoire">C&#244;te d&#39;Ivoire</option>
+                  <option value="Egypt">Egypt</option>
+                  <option value="مصر">مصر</option>
+                  <option value="Guinea-Bissau">Guinea-Bissau</option>
+                  <option value="Guin&#233;e">Guin&#233;e</option>
+                  <option value="Guin&#233;e Equatoriale">Guin&#233;e Equatoriale</option>
+                  <option value="India">India</option>
+                  <option value="Israel">Israel</option>
+                  <option value="Jordan">Jordan</option>
+                  <option value="الأردن">الأردن</option>
+                  <option value="Kenya">Kenya</option>
+                  <option value="Kuwait">Kuwait</option>
+                  <option value="الكويت">الكويت</option>
+                  <option value="Madagascar">Madagascar</option>
+                  <option value="Mali">Mali</option>
+                  <option value="Maroc">Maroc</option>
+                  <option value="Maurice">Maurice</option>
+                  <option value="Mozambique">Mozambique</option>
+                  <option value="Niger">Niger</option>
+                  <option value="Nigeria">Nigeria</option>
+                  <option value="Oman">Oman</option>
+                  <option value="عُمان">عُمان</option>
+                  <option value="Qatar">Qatar</option>
+                  <option value="قطر">قطر</option>
+                  <option value="Saudi Arabia">Saudi Arabia</option>
+                  <option value="المملكة العربية السعودية">المملكة العربية السعودية</option>
+                  <option value="S&#233;n&#233;gal">S&#233;n&#233;gal</option>
+                  <option value="South Africa">South Africa</option>
+                  <option value="Tunisie">Tunisie</option>
+                  <option value="Uganda">Uganda</option>
+                  <option value="United Arab Emirates">United Arab Emirates</option>
+                  <option value="الإمارات العربية المتحدة">الإمارات العربية المتحدة</option>
+                  <option value="Australia">Australia</option>
+                  <option value="中国大陆">中国大陆</option>
+                  <option value="Hong Kong">Hong Kong</option>
+                  <option value="香港">香港</option>
+                  <option value="Indonesia">Indonesia</option>
+                  <option value="日本">日本</option>
+                  <option value="대한민국">대한민국</option>
+                  <option value="澳門">澳門</option>
+                  <option value="Malaysia">Malaysia</option>
+                  <option value="New Zealand">New Zealand</option>
+                  <option value="Philippines">Philippines</option>
+                  <option value="Singapore">Singapore</option>
+                  <option value="台灣">台灣</option>
+                  <option value="ไทย">ไทย</option>
+                  <option value="Việt Nam">Việt Nam</option>
+                  <option value="Armenia">Armenia</option>
+                  <option value="Azerbaijan">Azerbaijan</option>
+                  <option value="Belarus">Belarus</option>
+                  <option value="Belgi&#235;">Belgi&#235;</option>
+                  <option value="Belgique">Belgique</option>
+                  <option value="България">България</option>
+                  <option value="Česko">Česko</option>
+                  <option value="Danmark">Danmark</option>
+                  <option value="Deutschland">Deutschland</option>
+                  <option value="Eesti">Eesti</option>
+                  <option value="Espa&#241;a">Espa&#241;a</option>
+                  <option value="France">France</option>
+                  <option value="Georgia">Georgia</option>
+                  <option value="Ελλάδα">Ελλάδα</option>
+                  <option value="Hrvatska">Hrvatska</option>
+                  <option value="Ireland">Ireland</option>
+                  <option value="Italia">Italia</option>
+                  <option value="Kazakhstan">Kazakhstan</option>
+                  <option value="Kyrgyzstan">Kyrgyzstan</option>
+                  <option value="Latvija">Latvija</option>
+                  <option value="Liechtenstein">Liechtenstein</option>
+                  <option value="Lietuva">Lietuva</option>
+                  <option value="Luxembourg">Luxembourg</option>
+                  <option value="Magyarorsz&#225;g">Magyarorsz&#225;g</option>
+                  <option value="Malta">Malta</option>
+                  <option value="Moldova">Moldova</option>
+                  <option value="Montenegro">Montenegro</option>
+                  <option value="Nederland">Nederland</option>
+                  <option value="North Macedonia">North Macedonia</option>
+                  <option value="Norge">Norge</option>
+                  <option value="&#214;sterreich">&#214;sterreich</option>
+                  <option value="Polska">Polska</option>
+                  <option value="Portugal">Portugal</option>
+                  <option value="Rom&#226;nia">Rom&#226;nia</option>
+                  <option value="Россия">Россия</option>
+                  <option value="Slovensko">Slovensko</option>
+                  <option value="Slovenia">Slovenia</option>
+                  <option value="Schweiz">Schweiz</option>
+                  <option value="Suisse">Suisse</option>
+                  <option value="Suomi">Suomi</option>
+                  <option value="Sverige">Sverige</option>
+                  <option value="Tajikistan">Tajikistan</option>
+                  <option value="T&#252;rkiye">T&#252;rkiye</option>
+                  <option value="Turkmenistan">Turkmenistan</option>
+                  <option value="United Kingdom">United Kingdom</option>
+                  <option value="Україна">Україна</option>
+                  <option value="Uzbekistan">Uzbekistan</option>
+                  <option value="Anguilla">Anguilla</option>
+                  <option value="Antigua &amp; Barbuda">Antigua &amp; Barbuda</option>
+                  <option value="Argentina">Argentina</option>
+                  <option value="Barbados">Barbados</option>
+                  <option value="Belize">Belize</option>
+                  <option value="Bermuda">Bermuda</option>
+                  <option value="Bolivia">Bolivia</option>
+                  <option value="Brasil">Brasil</option>
+                  <option value="British Virgin Islands">British Virgin Islands</option>
+                  <option value="Cayman Islands">Cayman Islands</option>
+                  <option value="Chile">Chile</option>
+                  <option value="Colombia">Colombia</option>
+                  <option value="Costa Rica">Costa Rica</option>
+                  <option value="Dominica">Dominica</option>
+                  <option value="Rep&#250;blica Dominicana">Rep&#250;blica Dominicana</option>
+                  <option value="Ecuador">Ecuador</option>
+                  <option value="El Salvador">El Salvador</option>
+                  <option value="Grenada">Grenada</option>
+                  <option value="Guatemala">Guatemala</option>
+                  <option value="Guyana">Guyana</option>
+                  <option value="Honduras">Honduras</option>
+                  <option value="Jamaica">Jamaica</option>
+                  <option value="M&#233;xico">M&#233;xico</option>
+                  <option value="Montserrat">Montserrat</option>
+                  <option value="Nicaragua">Nicaragua</option>
+                  <option value="Panam&#225;">Panam&#225;</option>
+                  <option value="Paraguay">Paraguay</option>
+                  <option value="Per&#250;">Per&#250;</option>
+                  <option value="St. Kitts &amp; Nevis">St. Kitts &amp; Nevis</option>
+                  <option value="St. Lucia">St. Lucia</option>
+                  <option value="St. Vincent &amp; The Grenadines">St. Vincent &amp; The Grenadines</option>
+                  <option value="Suriname">Suriname</option>
+                  <option value="The Bahamas">The Bahamas</option>
+                  <option value="Trinidad &amp; Tobago">Trinidad &amp; Tobago</option>
+                  <option value="Turks &amp; Caicos">Turks &amp; Caicos</option>
+                  <option value="Uruguay">Uruguay</option>
+                  <option value="Venezuela">Venezuela</option>
+                  <option value="Am&#233;rica Latina y el Caribe (Espa&#241;ol)">Am&#233;rica Latina y el Caribe (Espa&#241;ol)</option>
+                  <option value="Latin America and the Caribbean (English)">Latin America and the Caribbean (English)</option>
+                  <option value="Canada (English)">Canada (English)</option>
+                  <option value="Canada (Fran&#231;ais)">Canada (Fran&#231;ais)</option>
+                  <option value="Puerto Rico (English)">Puerto Rico (English)</option>
+                  <option value="United States">United States</option>
                 </select>
               </label>
             </div>
             <label>
               使用设备
-              <input name="device_type" required placeholder="例如：iPhone 15 / iPad / 安卓手机 / 电脑" />
+              <select name="device_type" required>
+                <option value="">请选择苹果设备</option>
+                <option value="iPhone">iPhone</option>
+                <option value="iPad">iPad</option>
+                <option value="Mac">Mac</option>
+              </select>
             </label>
             <div class="field-grid">
               <label>
@@ -131,18 +258,6 @@
                 <input name="email" type="email" required autocomplete="email" placeholder="用于接收办理通知" />
               </label>
             </div>
-            <label>
-              当前遇到的问题
-              <input name="issue_type" required placeholder="例如：App Store 登录失败" />
-            </label>
-            <label>
-              报错内容
-              <input name="error_message" required placeholder="没有报错可填写：无明确报错" />
-            </label>
-            <label>
-              问题详细描述
-              <textarea name="description" rows="4" required placeholder="请写明操作步骤、出现时间、目标地区和你希望完成的结果。"></textarea>
-            </label>
             <button type="submit" class="btn cta-submit">提交需求 · ¥29.9</button>
           </form>
           <div id="diagnosis" class="tip" aria-live="polite"></div>
@@ -249,36 +364,6 @@
           message.textContent = `已提交付款确认，付款方式：${providerText || "已选择"}，当前付款状态：待确认。工作人员核对后会更新为已付款。`;
         });
       }
-
-      form?.addEventListener("input", async () => {
-        const payload = formData(form);
-        const body = {
-          service_type: payload.service_type || "",
-          device_type: payload.device_type || "",
-          target_region: payload.target_region || "",
-          issue_type: payload.issue_type || "",
-          error_message: payload.error_message || "",
-        };
-        if (!body.device_type || !body.target_region || !body.issue_type || !body.error_message) {
-          diag.textContent = "";
-          return;
-        }
-        const response = await fetch("/api/diagnosis", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }).then((r) => r.json().catch(() => null));
-        if (response?.ok) {
-          diag.innerHTML = `
-            <strong>建议：</strong>
-            <p>${escapeHtml(response.data.suggested_automation_step)}</p>
-          `;
-          if (response.data.recommend_human) {
-            diag.innerHTML += "<p>该问题建议在客户确认后进行人工处理。</p>";
-          }
-        }
-      });
-
       form?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const payload = formData(form);
@@ -286,12 +371,9 @@
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            service_type: payload.service_type,
+            service_type: "海外账户注册协助",
             device_type: payload.device_type,
             target_region: payload.target_region,
-            issue_type: payload.issue_type,
-            error_message: payload.error_message,
-            description: payload.description,
             phone: payload.phone,
             email: payload.email,
           }),

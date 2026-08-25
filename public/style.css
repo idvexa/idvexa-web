@@ -912,6 +912,17 @@ body.site-user {
   font-size: 0.95rem;
 }
 
+
+.site-user .fixed-field {
+  margin-top: 5px;
+  width: 100%;
+  border: 1px solid rgba(31, 111, 91, 0.22);
+  border-radius: 14px;
+  background: #f6fbf7;
+  color: var(--user-ink);
+  padding: 12px 13px;
+  font-weight: 800;
+}
 .site-user input,
 .site-user select,
 .site-user textarea {

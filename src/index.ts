@@ -80,7 +80,7 @@ interface ApiError {
   details?: string;
 }
 
-const sensitiveInput = /密码|账号密码|验证码|2fa|two-factor|恢复密钥|银行卡|身份证/i;
+const sensitiveInput = /密码|账号密码|2fa|two-factor|恢复密钥|银行卡|身份证/i;
 const phonePattern = /^\+?[0-9\s()\-]{6,24}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
@@ -624,9 +624,6 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
     "service_type",
     "device_type",
     "target_region",
-    "issue_type",
-    "error_message",
-    "description",
     "phone",
     "email",
   ];
@@ -640,6 +637,11 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
     errors.push("服务类型不在允许范围内");
   }
 
+  const deviceType = text(payload.device_type);
+  if (deviceType && !["iPhone", "iPad", "Mac"].includes(deviceType)) {
+    errors.push("使用设备只能选择 iPhone、iPad 或 Mac");
+  }
+
   for (const [key, max] of Object.entries(fieldLengthLimits) as Array<[keyof CreateOrderInput, number]>) {
     if (text(payload[key]).length > max) errors.push(`${key} 长度过长`);
   }
@@ -647,9 +649,9 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
   if (text(payload.phone) && !phonePattern.test(text(payload.phone))) errors.push("手机号格式不正确");
   if (text(payload.email) && !emailPattern.test(text(payload.email))) errors.push("邮箱格式不正确");
 
-  const sensitiveText = `${text(payload.error_message)} ${text(payload.description)} ${text(payload.issue_type)}`;
+  const sensitiveText = `${text(payload.service_type)} ${text(payload.device_type)} ${text(payload.target_region)} ${text(payload.error_message)} ${text(payload.description)} ${text(payload.issue_type)}`;
   if (sensitiveInput.test(sensitiveText)) {
-    errors.push("请勿提交密码、验证码、恢复密钥、银行卡或身份证相关敏感信息");
+    errors.push("请勿提交密码、恢复密钥、银行卡或身份证相关敏感信息");
   }
   return errors;
 }
@@ -785,13 +787,19 @@ app.post("/api/orders", async (c) => {
 
   const phone = text(body.phone);
   const email = text(body.email).toLowerCase();
-  const input: CreateOrderInput = {
-    ...(body as CreateOrderInput),
-    phone,
-    email,
-    contact_type: "手机和邮箱",
-    contact_value: `${phone} / ${email}`,
-  };
+  const serviceType = (text(body.service_type) || "海外账户注册协助") as CreateOrderInput["service_type"];
+    const input: CreateOrderInput = {
+      service_type: serviceType,
+      device_type: text(body.device_type),
+      target_region: text(body.target_region),
+      issue_type: "账户注册协助",
+      error_message: "无",
+      description: "用户通过精简表单提交海外账户注册协助需求。",
+      phone,
+      email,
+      contact_type: "手机和邮箱",
+      contact_value: `${phone} / ${email}`,
+    };
 
   const lookupCode = await createLookupCode();
   const lookupCodeHash = await generateLookupHash(lookupCode, c.env.LOOKUP_CODE_PEPPER || "");

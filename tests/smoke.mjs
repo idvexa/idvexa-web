@@ -3,6 +3,7 @@ const adminSecret = process.env.ADMIN_LOGIN_SECRET || "";
 const adminSessionSecret = process.env.ADMIN_SESSION_SECRET || "";
 const automationToken = process.env.AUTOMATION_API_TOKEN || "";
 const testMarker = `SMOKE_${Date.now()}`;
+const testDigits = String(Date.now()).slice(-8);
 
 function log(step, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"} ${step}${detail ? ` - ${detail}` : ""}`);
@@ -59,12 +60,9 @@ async function main() {
   let ok = true;
 
   const createPayload = {
-    service_type: "注册失败处理",
-    device_type: "iPhone 15",
+    service_type: "海外账户注册协助",
+    device_type: "iPhone",
     target_region: "美国",
-    issue_type: "注册失败",
-    error_message: "应用登录界面报错",
-    description: "测试提交",
     phone: "+86 13800000001",
     email: "smoke-user@example.com",
   };
@@ -190,8 +188,7 @@ async function main() {
     method: "POST",
     body: JSON.stringify({
       ...createPayload,
-      issue_type: "验证码验证失败",
-      error_message: "验证码错误",
+      target_region: "密码",
     }),
   });
   const sensitivePass = !sensitiveReject.response.ok;
@@ -216,7 +213,7 @@ async function main() {
 
   const tooLongOrder = await jsonFetch("/api/orders", {
     method: "POST",
-    body: JSON.stringify({ ...createPayload, email: `long-${testMarker}@example.com`, description: "x".repeat(1300) }),
+    body: JSON.stringify({ ...createPayload, email: `long-${testMarker}@example.com`, target_region: "x".repeat(1300) }),
   });
   const tooLongPass = tooLongOrder.response.status === 400;
   log("下单字段长度限制", tooLongPass, `status=${tooLongOrder.response.status}`);
@@ -236,11 +233,11 @@ async function main() {
   const diagResult = await jsonFetch("/api/diagnosis", {
     method: "POST",
     body: JSON.stringify({
-      service_type: "注册失败处理",
+      service_type: "海外账户注册协助",
       device_type: "iPhone",
       target_region: "日本",
-      issue_type: "注册失败",
-      error_message: "验证码错误",
+      issue_type: "账户注册协助",
+      error_message: "无",
     }),
   });
   const diagPass = diagResult.response.ok && diagResult.data?.ok && typeof diagResult.data.data?.suggested_automation_step === "string";
