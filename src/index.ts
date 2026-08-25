@@ -30,6 +30,7 @@ import {
 } from "./lib/storage";
 import { AutomationStateError, decisionProvider, parseLeaseTtl } from "./lib/automation";
 import { generateLookupHash, nowIso } from "./lib/crypto";
+import { getTargetRegionDisplayName } from "./lib/regions";
 import {
   getAutomationStatusLabel,
   getOrderProgressLabel,
@@ -834,6 +835,9 @@ app.post("/api/orders", async (c) => {
       order_number,
       lookup_code: lookupCode,
       created_at,
+      target_region: input.target_region,
+      target_region_display: getTargetRegionDisplayName(input.target_region),
+      device_type: input.device_type,
       price_cny: SERVICE_PRICE_CNY,
       currency: "CNY",
       status: "pending",
@@ -866,6 +870,8 @@ app.get("/api/orders/lookup", async (c) => {
   return ok(c, {
     order_number: order.order_number,
     service_type: order.service_type,
+    target_region: order.target_region,
+    target_region_display: getTargetRegionDisplayName(order.target_region),
     amount: order.amount ?? SERVICE_PRICE_CNY,
     price_cny: order.amount ?? SERVICE_PRICE_CNY,
     currency: "CNY",
@@ -1071,6 +1077,7 @@ app.get("/api/admin/orders", async (c) => {
       order_number: item.order_number,
       service_type: item.service_type,
       target_region: item.target_region,
+      target_region_display: getTargetRegionDisplayName(item.target_region),
       phone: item.phone,
       email: item.email,
       contact_type: item.contact_type,
@@ -1102,6 +1109,7 @@ app.get("/api/admin/orders/:id", async (c) => {
     order: {
       ...order,
       archived: Boolean(order.archived_at),
+      target_region_display: getTargetRegionDisplayName(order.target_region),
       status_text: statusText(order.status),
       payment_status: order.payment_status || "unpaid",
       payment_status_text: paymentStatusText(order.payment_status),

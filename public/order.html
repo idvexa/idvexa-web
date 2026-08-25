@@ -209,6 +209,7 @@
             <h3>${escapeHtml(data.order_number)}</h3>
             <div class="result-grid">
               <p><span>服务</span><strong>${escapeHtml(data.service_type)}</strong></p>
+              <p><span>目标地区</span><strong>${escapeHtml(data.target_region_display || data.target_region || '地区未填写')}</strong></p>
               <p><span>服务费用</span><strong>¥${escapeHtml(data.price_cny ?? data.amount ?? '29.9')}（${escapeHtml(data.price_cny ?? data.amount ?? '29.9')} ${escapeHtml(data.currency || 'CNY')}）</strong></p>
               <p><span>付款状态</span><strong id="payment-status-text">${escapeHtml(data.payment_status_text || paymentStatusLabel[data.payment_status] || '待付款')}</strong></p>
               <p><span>付款方式</span><strong id="payment-provider-text">${escapeHtml(data.payment_provider_text || paymentProviderLabel[data.payment_provider] || '尚未选择')}</strong></p>

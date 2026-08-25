@@ -1,4 +1,5 @@
 import { randomCode } from "./crypto";
+import { getTargetRegionDisplayName } from "./regions";
 import {
   getRetryDelaySeconds,
   AutomationStateError,
@@ -578,7 +579,7 @@ export async function listAdminNotifications(db: D1Database, options: { limit?: 
         id: `new_order:${order.id}`,
         type: "new_order",
         title: "新订单",
-        message: `${order.order_number} · ${order.service_type} · ${order.target_region || "地区未填写"}`,
+        message: `${order.order_number} · ${order.service_type} · ${getTargetRegionDisplayName(order.target_region) || "地区未填写"}`,
         order_id: order.id,
         order_number: order.order_number,
         created_at: order.created_at,

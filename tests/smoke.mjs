@@ -62,7 +62,7 @@ async function main() {
   const createPayload = {
     service_type: "海外账户注册协助",
     device_type: "iPhone",
-    target_region: "美国",
+    target_region: "United States",
     phone: "+86 13800000001",
     email: "smoke-user@example.com",
   };
@@ -78,6 +78,10 @@ async function main() {
   const pricePass = createResult.data?.data?.price_cny === 29.9 && createResult.data?.data?.currency === "CNY";
   log("统一服务价格为 29.9 元", pricePass);
   ok = ok && pricePass;
+
+  const regionDisplayPass = createResult.data?.data?.target_region === "United States" && createResult.data?.data?.target_region_display === "美国";
+  log("创建订单返回中文目标地区且内部值不变", regionDisplayPass);
+  ok = ok && regionDisplayPass;
 
   const duplicateCreate = await jsonFetch("/api/orders", {
     method: "POST",
@@ -267,11 +271,16 @@ async function main() {
   ok = ok && orderPagePass;
 
   const homePage = await jsonFetch("/");
+  const targetRegionSelect = homePage.text.match(/<select name="target_region" required>([\s\S]*?)<\/select>/)?.[1] || "";
+  const targetRegionOptionCount = (targetRegionSelect.match(/<option value="(?!")/g) || []).length;
+  const homeRegionPass = targetRegionOptionCount === 142 &&
+    targetRegionSelect.includes('value="Bahrain">巴林</option>') &&
+    targetRegionSelect.includes('value="United States">美国</option>');
   const homeFlowPass = homePage.response.ok && homePage.text.includes("统一服务价") &&
     homePage.text.includes('name="target_region"') && homePage.text.includes('name="phone"') &&
     homePage.text.includes('name="email"') && homePage.text.includes("付款方式暂未开放") &&
     homePage.text.includes("支付宝") && homePage.text.includes("微信支付") &&
-    homePage.text.includes("/api/orders/payment-submitted");
+    homePage.text.includes("/api/orders/payment-submitted") && homeRegionPass;
   const homePricePass = homePage.text.includes("¥29.9") && homePage.text.includes("29.9 元");
   log("首页展示 29.9 元办理流程和双联系方式表单", homeFlowPass && homePricePass);
   ok = ok && homePricePass;
