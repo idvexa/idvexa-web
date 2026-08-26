@@ -227,23 +227,52 @@
   function startPolling({ orderNumber, lookupCode, onUpdate, onError }) {
     let stopped = false;
     let timer = null;
+    const pollState = {
+      order_number: orderNumber,
+      active: true,
+      last_error: null,
+      last_updated_at: null,
+      next_delay_ms: 5000,
+    };
+    window.__idvexaOrderPoll = pollState;
+
+    const schedule = (delayMs) => {
+      if (stopped) return;
+      if (timer) clearTimeout(timer);
+      pollState.active = true;
+      pollState.next_delay_ms = delayMs;
+      timer = setTimeout(tick, delayMs);
+    };
+
     const tick = async () => {
       if (stopped) return;
       try {
         const data = await fetchOrderSnapshot(orderNumber, lookupCode);
+        pollState.last_error = null;
+        pollState.last_updated_at = data.updated_at || new Date().toISOString();
         onUpdate(data);
-        if (!shouldPoll(data) && timer) {
-          clearInterval(timer);
-          timer = null;
+        if (!shouldPoll(data)) {
+          stopped = true;
+          pollState.active = false;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          return;
         }
+        const feedback = normalizeFeedback(data);
+        schedule(Number(feedback.poll_interval_ms || 5000));
       } catch (error) {
+        pollState.last_error = error?.message || "poll_failed";
         if (typeof onError === "function") onError(error);
+        schedule(5000);
       }
     };
-    timer = setInterval(tick, 5000);
+    schedule(5000);
     return () => {
       stopped = true;
-      if (timer) clearInterval(timer);
+      pollState.active = false;
+      if (timer) clearTimeout(timer);
     };
   }
 
