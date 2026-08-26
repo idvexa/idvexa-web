@@ -608,8 +608,8 @@ details summary {
   }
 
   .quick-filters {
-    overflow-x: auto;
-    flex-wrap: nowrap;
+    overflow-x: visible;
+    flex-wrap: wrap;
     padding-bottom: 4px;
   }
 
@@ -620,6 +620,11 @@ details summary {
   .admin-row {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+  .admin-row,
+  .admin-row * {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .admin-row > div:last-child {
     justify-items: start;
@@ -1124,3 +1129,4 @@ body.site-user {
     flex-direction: column;
   }
 }
+

@@ -363,6 +363,13 @@
         const internalLogs = timeline.filter((item) => item.visibility === "internal");
         const automationTest = Number(order.automation_test || 0) === 1;
         const executorMode = automation?.executor_mode === "test" ? "test" : "production";
+        const isAppleRegistrationOrder = order.service_type === "海外账户注册协助";
+        const isAppleTask = automation?.task_type === "apple_account_registration";
+        const appleVerificationUrl = automation?.verification_url || "";
+        const appleWaitingForVpn = isAppleTask && automation?.status === "waiting_customer" && String(automation?.current_step_text || automation?.current_step || "").includes("VPN");
+        const needsManualAttention = Boolean(automation?.needs_human || ["waiting_customer", "needs_human", "failed"].includes(automation?.status || "") || order.needs_human);
+        const manualReason = automation?.last_error || order.last_error || (needsManualAttention ? (automation?.current_step_text || automation?.current_step || order.current_step || "需要人工处理") : "");
+        const canConfirmPaid = order.payment_status !== "paid" && order.payment_status !== "refunded";
         const archived = Boolean(order.archived_at);
         document.getElementById("detail").innerHTML = `
           <p><strong>订单号：</strong>${order.order_number}</p>
@@ -372,31 +379,71 @@
           <p><strong>处理备注：</strong>${esc(order.progress || "暂无")}</p>
           <p><strong>服务：</strong>${esc(order.service_type)}</p>
           <p><strong>服务价格：</strong>¥${esc(order.amount ?? 29.9)}</p>
+          <p><strong>英文姓名：</strong>${esc([order.first_name, order.last_name].filter(Boolean).join(" ") || "未填写")}</p>
           <p><strong>付款状态：</strong>${esc(order.payment_status_text || paymentStatusMap[order.payment_status] || "待付款")}</p>
           <p><strong>付款方式：</strong>${esc(order.payment_provider_text || paymentProviderMap[order.payment_provider] || "尚未选择")}</p>
           <p><strong>创建：</strong>${new Date(order.created_at).toLocaleString()}</p>
           <p><strong>更新：</strong>${new Date(order.updated_at).toLocaleString()}</p>
-          <section class="panel">
-            <h4>自动化执行</h4>
+          <section class="panel primary-action-panel">
+            <h4>正常处理</h4>
+            <p>确认收款后会自动创建或复用唯一 Apple Account 注册任务，订单进入处理中；任务完成后订单会自动标记已完成。</p>
+            <button class="btn" id="primary-confirm-paid" type="button" ${canConfirmPaid ? "" : "disabled"}>
+              ${order.payment_status === "paid" ? "已确认付款" : "确认已付款"}
+            </button>
+          </section>
+          <section class="panel registration-progress-panel ${needsManualAttention ? "needs-human-panel" : ""}">
+            <h4>注册进度</h4>
             ${automation ? `
               <p><strong>自动化状态：</strong>${esc(automation.status_text)}</p>
               <p><strong>当前步骤：</strong>${esc(automation.current_step_text || "-")}</p>
               <p><strong>执行器：</strong>${esc(automation.executor || "未领取")}</p>
+              <p><strong>需要人工处理：</strong>${automation.needs_human ? "是" : "否"}</p>
+              ${manualReason ? `<p><strong>异常原因：</strong>${esc(manualReason)}</p>` : ""}
+            ` : "<p>确认付款后将自动创建注册任务。</p>"}
+          </section>
+          ${isAppleRegistrationOrder ? `
+            <section class="panel apple-task-panel">
+              <h4>Apple Account 自动注册</h4>
+              <p>本地 Executor 通过受认证 API 领取任务；遇到验证码、CAPTCHA、Apple 风控或 VPN 等待时会暂停并显示原因。</p>
+              <p><strong>任务状态：</strong>${isAppleTask ? esc(automation.status_text || automation.status) : "未开始"}</p>
+              <p><strong>当前步骤：</strong>${isAppleTask ? esc(automation.current_step_text || automation.current_step || "等待处理") : "尚未创建任务"}</p>
+              <p><strong>执行器模式：</strong>${isAppleTask ? esc((automation.executor_mode || "").toUpperCase()) : "TEST（创建后）"}</p>
+              ${appleVerificationUrl ? `<p><strong>客户验证页：</strong><a href="${esc(appleVerificationUrl)}" target="_blank" rel="noreferrer">${esc(appleVerificationUrl)}</a></p>` : ""}
+              ${automation?.last_error ? `<p><strong>异常原因：</strong>${esc(automation.last_error)}</p>` : ""}
+            </section>
+          ` : ""}
+          <section class="panel contact-panel">
+            <h4>客户办理信息</h4>
+            <p><strong>目标地区：</strong>${esc(order.target_region_display || order.target_region)}</p>
+            <p><strong>手机号：</strong>${esc(order.phone || (order.contact_type === "手机" ? order.contact_value : "旧订单未单独填写"))}</p>
+            <p><strong>邮箱：</strong>${esc(order.email || "旧订单未单独填写")}</p>
+          </section>
+          <p><strong>使用设备：</strong>${esc(order.device_type)}</p>
+          <p><strong>问题：</strong>${esc(order.issue_type)}</p>
+          <p><strong>报错：</strong>${esc(order.error_message)}</p>
+          <p><strong>描述：</strong>${esc(order.description)}</p>
+          ${!order.phone && !order.email ? `<p><strong>原联系方式：</strong>${esc(order.contact_type)} / ${esc(order.contact_value)}</p>` : ""}
+
+          <details class="panel advanced-maintenance">
+            <summary>高级/维护</summary>
+            ${automation ? `
+              <h4>自动化维护</h4>
               <p><strong>尝试次数：</strong>${esc(automation.attempts)} / ${esc(automation.max_attempts)}</p>
               <p><strong>最近心跳：</strong>${esc(automation.heartbeat_at ? new Date(automation.heartbeat_at).toLocaleString() : "暂无")}</p>
               <p><strong>下次重试：</strong>${esc(automation.next_run_at ? new Date(automation.next_run_at).toLocaleString() : "不适用")}</p>
-              <p><strong>最后错误：</strong>${esc(automation.last_error || "无")}</p>
-              <p><strong>需要人工处理：</strong>${automation.needs_human ? "是" : "否"}</p>
               <div class="actions">
                 <button class="btn secondary" id="automation-pause" type="button">暂停自动化</button>
                 <button class="btn secondary" id="automation-resume" type="button">恢复</button>
                 <button class="btn secondary" id="automation-requeue" type="button">重新加入队列</button>
                 <button class="btn secondary" id="automation-human" type="button">标记人工处理</button>
                 <button class="btn secondary" id="automation-cancel" type="button">取消自动化</button>
+                ${appleWaitingForVpn ? `<button class="btn secondary" id="apple-vpn-ready" type="button">VPN 已确认，继续</button>` : ""}
               </div>
-            ` : "<p>此服务暂不进入自动化队列。</p>"}
-          </section>
-          <section class="panel">
+            ` : ""}
+            ${isAppleRegistrationOrder ? `
+              <h4>Apple Task 维护</h4>
+              <button class="btn secondary" id="apple-task-start" type="button">${isAppleTask ? "同步 Apple 任务" : "手动开始自动注册"}</button>
+            ` : ""}
             <h4>自动化测试</h4>
             <p><strong>测试订单：</strong>${automationTest ? "是" : "否"}</p>
             <p><strong>执行器模式：</strong><span id="executor-mode-label">${executorMode === "test" ? "TEST" : "production"}</span></p>
@@ -414,92 +461,68 @@
             </label>
             <p>只有标记为测试订单后，Test Executor 才能领取该任务；普通订单默认保持 production。</p>
             <button id="automation-test-save" class="btn secondary" type="button">保存自动化测试设置</button>
-          </section>
-          <section class="panel contact-panel">
-            <h4>客户办理信息</h4>
-            <p><strong>目标地区：</strong>${esc(order.target_region_display || order.target_region)}</p>
-            <p><strong>手机号：</strong>${esc(order.phone || (order.contact_type === "手机" ? order.contact_value : "旧订单未单独填写"))}</p>
-            <p><strong>邮箱：</strong>${esc(order.email || "旧订单未单独填写")}</p>
-          </section>
-          <p><strong>使用设备：</strong>${esc(order.device_type)}</p>
-          <p><strong>问题：</strong>${esc(order.issue_type)}</p>
-          <p><strong>报错：</strong>${esc(order.error_message)}</p>
-          <p><strong>描述：</strong>${esc(order.description)}</p>
-          ${!order.phone && !order.email ? `<p><strong>原联系方式：</strong>${esc(order.contact_type)} / ${esc(order.contact_value)}</p>` : ""}
 
-          <h4>处理备注</h4>
-          <div class="note-presets" aria-label="常用快捷文案">
-            <button class="filter-chip" type="button" data-note="订单已开始处理，工作人员正在为您跟进。">已开始处理</button>
-            <button class="filter-chip" type="button" data-note="已收到付款提交，正在人工确认到账情况。">付款确认中</button>
-            <button class="filter-chip" type="button" data-note="订单处理已完成，如有问题可继续联系工作人员。">处理完成</button>
-            <button class="filter-chip" type="button" data-note="订单处理遇到异常，工作人员会人工跟进并尽快反馈。">异常跟进</button>
-          </div>
-          <textarea id="customer_message" rows="3" placeholder="填写处理备注，用户查询页可见">${order.customer_message || ""}</textarea>
-          <h4>内部备注</h4>
-          <textarea id="internal_notes" rows="3" placeholder="内部使用">${order.internal_notes || ""}</textarea>
-
-          <section class="quick-action-panel">
-            <h4>快捷操作</h4>
-            <p>用于高频处理动作；下方完整状态选择仍保留，可继续精细调整。</p>
-            <div class="quick-action-grid">
-              <button class="btn secondary" id="quick-processing" type="button">标记处理中</button>
-              <button class="btn secondary" id="quick-paid" type="button">确认已付款</button>
-              <button class="btn secondary" id="quick-completed" type="button">标记完成</button>
-              <button class="btn secondary danger" id="quick-exception" type="button">标记异常</button>
-            </div>
-          </section>
-
-          <section class="archive-action-panel">
             <h4>历史订单管理</h4>
             <p>归档只影响后台日常运营统计和未处理通知，不删除订单、付款、客户资料或事件日志。</p>
             <button class="btn secondary ${archived ? "" : "danger"}" id="archive-toggle" type="button">
               ${archived ? "恢复归档订单" : "归档订单"}
             </button>
-          </section>
 
-          <label>付款状态
-            <select id="payment_status">
-              <option value="unpaid">待付款</option>
-              <option value="pending_confirmation">待确认</option>
-              <option value="paid">已付款</option>
-              <option value="refunded">已退款</option>
-            </select>
-          </label>
-          <label>处理状态
-            <select id="next-status">
-              <option value="pending">待处理</option>
-              <option value="in_progress">处理中</option>
-              <option value="completed">已完成</option>
-              <option value="needs_human">异常</option>
-              <option value="in_review">审核中</option>
-              <option value="waiting_customer">等待客户操作</option>
-              <option value="cancelled">已取消</option>
-            </select>
-          </label>
-          <label>当前步骤
-            <input id="current_step" value="${esc(order.current_step || "")}" />
-          </label>
-          <label>自动化状态
-            <select id="automation_status">
-              <option value="">未启动</option>
-              <option value="queued">等待处理</option>
-              <option value="claimed">已领取</option>
-              <option value="running">自动处理中</option>
-              <option value="waiting_customer">等待客户</option>
-              <option value="retry_wait">等待重试</option>
-              <option value="needs_human">需要人工</option>
-              <option value="completed">已完成</option>
-              <option value="failed">执行失败</option>
-              <option value="cancelled">已取消</option>
-            </select>
-          </label>
-          <label>需要人工处理
-            <select id="needs_human">
-              <option value="false" ${order.needs_human ? "" : "selected"}>否</option>
-              <option value="true" ${order.needs_human ? "selected" : ""}>是</option>
-            </select>
-          </label>
-          <button id="save-btn" class="btn" type="button">保存处理结果</button>
+            <h4>处理备注</h4>
+            <div class="note-presets" aria-label="常用快捷文案">
+              <button class="filter-chip" type="button" data-note="订单已开始处理，工作人员正在为您跟进。">已开始处理</button>
+              <button class="filter-chip" type="button" data-note="已收到付款提交，正在人工确认到账情况。">付款确认中</button>
+              <button class="filter-chip" type="button" data-note="订单处理已完成，如有问题可继续联系工作人员。">处理完成</button>
+              <button class="filter-chip" type="button" data-note="订单处理遇到异常，工作人员会人工跟进并尽快反馈。">异常跟进</button>
+            </div>
+            <textarea id="customer_message" rows="3" placeholder="填写处理备注，用户查询页可见">${order.customer_message || ""}</textarea>
+            <h4>内部备注</h4>
+            <textarea id="internal_notes" rows="3" placeholder="内部使用">${order.internal_notes || ""}</textarea>
+
+            <label>付款状态
+              <select id="payment_status">
+                <option value="unpaid">待付款</option>
+                <option value="pending_confirmation">待确认</option>
+                <option value="paid">已付款</option>
+                <option value="refunded">已退款</option>
+              </select>
+            </label>
+            <label>处理状态
+              <select id="next-status">
+                <option value="pending">待处理</option>
+                <option value="in_progress">处理中</option>
+                <option value="completed">已完成</option>
+                <option value="needs_human">异常</option>
+                <option value="in_review">审核中</option>
+                <option value="waiting_customer">等待客户操作</option>
+                <option value="cancelled">已取消</option>
+              </select>
+            </label>
+            <label>当前步骤
+              <input id="current_step" value="${esc(order.current_step || "")}" />
+            </label>
+            <label>自动化状态
+              <select id="automation_status">
+                <option value="">未启动</option>
+                <option value="queued">等待处理</option>
+                <option value="claimed">已领取</option>
+                <option value="running">自动处理中</option>
+                <option value="waiting_customer">等待客户</option>
+                <option value="retry_wait">等待重试</option>
+                <option value="needs_human">需要人工</option>
+                <option value="completed">已完成</option>
+                <option value="failed">执行失败</option>
+                <option value="cancelled">已取消</option>
+              </select>
+            </label>
+            <label>需要人工处理
+              <select id="needs_human">
+                <option value="false" ${order.needs_human ? "" : "selected"}>否</option>
+                <option value="true" ${order.needs_human ? "selected" : ""}>是</option>
+              </select>
+            </label>
+            <button id="save-btn" class="btn" type="button">保存处理结果</button>
+          </details>
 
           <h4>事件日志</h4>
           <section>
@@ -549,6 +572,48 @@
             showToast(`自动化测试设置保存失败：${error.message || "请求失败"}`, "error");
           }
         });
+
+        const appleStartButton = document.getElementById("apple-task-start");
+        if (appleStartButton) {
+          appleStartButton.addEventListener("click", async () => {
+            if (!confirm("确认为这笔订单开始 Apple Account 自动注册测试任务吗？不会访问 Apple，需由 Test Executor 领取。")) return;
+            try {
+              const result = await api(`/api/admin/orders/${id}/apple-task/start`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({}),
+              });
+              await loadSummary();
+              await loadNotifications();
+              await loadOrders();
+              await renderDetail(id);
+              showToast(result.created ? "Apple 自动注册任务已创建。" : "Apple 自动注册任务已存在，已同步显示。");
+            } catch (error) {
+              showToast(`Apple 自动注册任务启动失败：${error.message || "请求失败"}`, "error");
+            }
+          });
+        }
+
+        const appleVpnButton = document.getElementById("apple-vpn-ready");
+        if (appleVpnButton && automation) {
+          appleVpnButton.addEventListener("click", async () => {
+            if (!confirm("确认目标地区 VPN 已连接，可以继续 Apple Account 自动注册任务吗？")) return;
+            try {
+              await api(`/api/admin/automation/jobs/${automation.id}/vpn-ready`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({}),
+              });
+              await loadSummary();
+              await loadNotifications();
+              await loadOrders();
+              await renderDetail(id);
+              showToast("已确认 VPN，任务重新进入队列。");
+            } catch (error) {
+              showToast(`VPN 确认失败：${error.message || "请求失败"}`, "error");
+            }
+          });
+        }
 
         if (automation) {
           const actionMap = {
@@ -650,6 +715,15 @@
           return;
         }
 
+        if (target.closest("#primary-confirm-paid")) {
+          event.preventDefault();
+          await runCurrentQuickAction("已确认付款，并已创建或同步 Apple 自动注册任务。", {
+            payment_status: "paid",
+            customer_message: document.getElementById("customer_message").value || "付款已确认，订单会继续处理。",
+          });
+          return;
+        }
+
         const quickButton = target.closest("#quick-processing,#quick-paid,#quick-completed,#quick-exception");
         if (!quickButton) return;
         event.preventDefault();
@@ -742,6 +816,7 @@
                 <span>${item.archived ? "已归档 · " : ""}${esc(statusMap[item.status] || item.status)} · 付款：${esc(item.payment_status_text || paymentStatusMap[item.payment_status] || "待付款")} · ${esc(item.payment_provider_text || paymentProviderMap[item.payment_provider] || "未选方式")}</span>
               </div>
               <div><strong>${esc(item.service_type)}</strong><span>${esc(item.target_region_display || item.target_region || "地区未填写")} · ¥${esc(item.amount ?? 29.9)}</span></div>
+              <div><span>英文姓名：${esc([item.first_name, item.last_name].filter(Boolean).join(" ") || "未填写")}</span></div>
               <div class="contact-actions">
                 <span>手机：${esc(item.phone || "未单独填写")}</span>
                 <button class="copy-btn" type="button" data-copy-label="手机号" data-copy-value="${esc(item.phone || "")}">复制手机号</button>

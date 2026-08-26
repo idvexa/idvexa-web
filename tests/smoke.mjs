@@ -63,8 +63,10 @@ async function main() {
     service_type: "海外账户注册协助",
     device_type: "iPhone",
     target_region: "United States",
-    phone: "+86 13800000001",
-    email: "smoke-user@example.com",
+    first_name: "Alex",
+    last_name: "Morgan",
+    phone: `+86 138${testDigits}`,
+    email: `smoke-user-${testDigits}@example.com`,
   };
 
   const createResult = await jsonFetch("/api/orders", {
@@ -276,11 +278,14 @@ async function main() {
   const homeRegionPass = targetRegionOptionCount === 142 &&
     targetRegionSelect.includes('value="Bahrain">巴林</option>') &&
     targetRegionSelect.includes('value="United States">美国</option>');
-  const homeFlowPass = homePage.response.ok && homePage.text.includes("统一服务价") &&
+  const orderStatusScript = await jsonFetch("/order_status.js");
+  const homeFlowPass = homePage.response.ok && orderStatusScript.response.ok && homePage.text.includes("统一服务价") &&
     homePage.text.includes('name="target_region"') && homePage.text.includes('name="phone"') &&
-    homePage.text.includes('name="email"') && homePage.text.includes("付款方式暂未开放") &&
-    homePage.text.includes("支付宝") && homePage.text.includes("微信支付") &&
-    homePage.text.includes("/api/orders/payment-submitted") && homeRegionPass;
+    homePage.text.includes('name="email"') && homePage.text.includes('name="first_name"') &&
+    homePage.text.includes('name="last_name"') && homePage.text.includes('/order_status.js') &&
+    orderStatusScript.text.includes("付款方式暂未开放") &&
+    orderStatusScript.text.includes("支付宝") && orderStatusScript.text.includes("微信支付") &&
+    orderStatusScript.text.includes("/api/orders/payment-submitted") && homeRegionPass;
   const homePricePass = homePage.text.includes("¥29.9") && homePage.text.includes("29.9 元");
   log("首页展示 29.9 元办理流程和双联系方式表单", homeFlowPass && homePricePass);
   ok = ok && homePricePass;
@@ -304,9 +309,10 @@ async function main() {
   ok = ok && healthzPass;
 
   const customerXssEscapePass =
-    orderPage.text.includes("escapeHtml(data.processing_note") &&
-    orderPage.text.includes("escapeHtml(item.step)") &&
-    homePage.text.includes("escapeHtml(json.data.order_number)");
+    orderStatusScript.text.includes("escapeHtml(feedback.title)") &&
+    orderStatusScript.text.includes("escapeHtml(feedback.message)") &&
+    orderStatusScript.text.includes("escapeHtml(data.order_number)") &&
+    orderStatusScript.text.includes("escapeHtml(method.qr)");
   log("用户端动态字段渲染已转义", customerXssEscapePass);
   ok = ok && customerXssEscapePass;
 
@@ -381,8 +387,10 @@ async function main() {
         log("管理员订单详情查询", false, "详情数据异常");
         ok = false;
       } else {
-        const adminContactPass = adminOrder.phone === createPayload.phone && adminOrder.email === createPayload.email && adminOrder.amount === 29.9;
-        log("后台清晰保存手机号、邮箱和 29.9 元价格", adminContactPass);
+        const adminContactPass = adminOrder.phone === createPayload.phone && adminOrder.email === createPayload.email &&
+          adminOrder.first_name === createPayload.first_name && adminOrder.last_name === createPayload.last_name &&
+          adminOrder.amount === 29.9;
+        log("后台清晰保存英文姓名、手机号、邮箱和 29.9 元价格", adminContactPass);
         ok = ok && adminContactPass;
 
         const adminPaymentDefaultPass = adminOrder.payment_status === "unpaid" && adminOrder.payment_status_text === "待付款";
@@ -803,3 +811,5 @@ main().catch((err) => {
   console.error(err);
   process.exitCode = 1;
 });
+
+

@@ -239,6 +239,16 @@
                 </select>
               </label>
             </div>
+            <div class="field-grid">
+              <label>
+                英文 First Name
+                <input name="first_name" type="text" required autocomplete="given-name" inputmode="latin-name" pattern="[A-Za-z][A-Za-z' -]{0,48}" placeholder="例如：Alex" />
+              </label>
+              <label>
+                英文 Last Name
+                <input name="last_name" type="text" required autocomplete="family-name" inputmode="latin-name" pattern="[A-Za-z][A-Za-z' -]{0,48}" placeholder="例如：Morgan" />
+              </label>
+            </div>
             <label>
               使用设备
               <select name="device_type" required>
@@ -266,104 +276,33 @@
       </main>
     </div>
 
+    <script src="/order_status.js"></script>
     <script>
       const form = document.getElementById("form");
-      const diag = document.getElementById("diagnosis");
       const result = document.getElementById("result");
       const formData = (f) => Object.fromEntries(new FormData(f).entries());
-      const escapeHtml = (value) =>
-        String(value ?? "").replace(/[&<>"']/g, (c) =>
-          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]),
-        );
+      let stopOrderPolling = null;
 
-      function renderPaymentPanel(data) {
-        if ((data.payment_status || "unpaid") !== "unpaid") return "";
-        const methods = [
-          data.alipay_qr_url ? { key: "alipay", label: "支付宝", qr: data.alipay_qr_url } : null,
-          data.wechat_qr_url ? { key: "wechat", label: "微信支付", qr: data.wechat_qr_url } : null,
-        ].filter(Boolean);
-        if (!methods.length) {
-          return `
-          <div class="panel payment-panel">
-            <h4>付款信息</h4>
-            <p>应付金额：¥29.9（29.9 CNY）</p>
-            <p>付款方式暂未开放。工作人员确认后会告知付款方式。</p>
-            </div>
-          `;
-        }
-        const options = methods
-          .map((method, index) => `
-            <button class="btn secondary payment-method-option" type="button" data-payment-method="${method.key}" aria-pressed="${index === 0 ? "true" : "false"}">${method.label}</button>
-          `)
-          .join("");
-        const qrs = methods
-          .map((method, index) => `
-            <img class="payment-qr" data-payment-qr="${method.key}" src="${escapeHtml(method.qr)}" alt="${method.label}收款二维码" style="${index === 0 ? "" : "display:none"}" />
-          `)
-          .join("");
-        return `
-          <div class="panel payment-panel">
-            <h4>付款信息</h4>
-            <p>应付金额：¥29.9（29.9 CNY）</p>
-            <div class="actions payment-methods">${options}</div>
-            <p>当前选择：<span id="selected-payment-provider-text">${methods[0].label}</span></p>
-            <p>请按约定方式完成付款。付款后点击“我已付款”，工作人员会在后台核对并确认。</p>
-            ${qrs}
-            <button id="submit-payment-btn" class="btn" type="button">我已付款</button>
-            <p id="payment-submit-message" class="tip" aria-live="polite"></p>
-          </div>
-        `;
-      }
-
-      function bindPaymentMethodToggle() {
-        document.querySelectorAll(".payment-method-option").forEach((button) => {
-          button.addEventListener("click", () => {
-            const selected = button.dataset.paymentMethod;
-            document.getElementById("selected-payment-provider-text").textContent = button.textContent;
-            document.querySelectorAll(".payment-method-option").forEach((item) => {
-              item.setAttribute("aria-pressed", item.dataset.paymentMethod === selected ? "true" : "false");
-            });
-            document.querySelectorAll("[data-payment-qr]").forEach((qr) => {
-              qr.style.display = qr.dataset.paymentQr === selected ? "" : "none";
-            });
-          });
+      function renderSnapshot(data, lookupCode) {
+        IDVexaOrderUI.renderOrderSnapshot(result, { ...data, lookup_code: lookupCode }, {
+          mode: "success",
+          lookupCode,
+          onPaymentSubmitted: async () => {
+            const latest = await IDVexaOrderUI.fetchOrderSnapshot(data.order_number, lookupCode);
+            renderSnapshot(latest, lookupCode);
+          },
         });
       }
 
-      function bindPaymentSubmit(data) {
-        const paidBtn = document.getElementById("submit-payment-btn");
-        if (!paidBtn) return;
-        paidBtn.addEventListener("click", async () => {
-          paidBtn.disabled = true;
-          const message = document.getElementById("payment-submit-message");
-          message.textContent = "正在提交付款确认...";
-          const selectedMethod = document.querySelector('.payment-method-option[aria-pressed="true"]');
-          const paymentProvider = selectedMethod?.dataset.paymentMethod || "";
-          const response = await fetch("/api/orders/payment-submitted", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              order_number: data.order_number,
-              lookup_code: data.lookup_code,
-              payment_provider: paymentProvider,
-            }),
-          }).then((r) => r.json().catch(() => null));
-          if (!response?.ok) {
-            paidBtn.disabled = false;
-            message.textContent = response?.error?.message || "提交失败，请稍后重试。";
-            return;
-          }
-          document.getElementById("payment-status-text").textContent = response.data.payment_status_text || "待确认";
-          const providerText = response.data.payment_provider_text || selectedMethod?.textContent || "";
-          const providerTarget = document.getElementById("payment-provider-text");
-          if (providerTarget) providerTarget.textContent = providerText || "已选择";
-          document.querySelectorAll(".payment-method-option").forEach((button) => {
-            button.disabled = true;
-          });
-          paidBtn.remove();
-          message.textContent = `已提交付款确认，付款方式：${providerText || "已选择"}，当前付款状态：待确认。工作人员核对后会更新为已付款。`;
+      function startSnapshotPolling(data, lookupCode) {
+        if (stopOrderPolling) stopOrderPolling();
+        stopOrderPolling = IDVexaOrderUI.startPolling({
+          orderNumber: data.order_number,
+          lookupCode,
+          onUpdate: (latest) => renderSnapshot(latest, lookupCode),
         });
       }
+
       form?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const payload = formData(form);
@@ -374,6 +313,8 @@
             service_type: "海外账户注册协助",
             device_type: payload.device_type,
             target_region: payload.target_region,
+            first_name: payload.first_name,
+            last_name: payload.last_name,
             phone: payload.phone,
             email: payload.email,
           }),
@@ -387,25 +328,9 @@
           result.textContent = json.error?.message || "提交失败，请稍后重试。";
           return;
         }
-        result.innerHTML = `
-          <div class="success-card">
-            <span class="status-tag">提交成功</span>
-            <h3>订单已创建，请保存查询信息</h3>
-            <div class="result-grid">
-              <p><span>订单号</span><strong>${escapeHtml(json.data.order_number)}</strong></p>
-              <p><span>查询码</span><strong>${escapeHtml(json.data.lookup_code)}</strong></p>
-              <p><span>应付金额</span><strong>¥${escapeHtml(json.data.price_cny)}（${escapeHtml(json.data.price_cny)} ${escapeHtml(json.data.currency)}）</strong></p>
-              <p><span>当前状态</span><strong>${escapeHtml(json.data.status_text)}</strong></p>
-              <p><span>付款状态</span><strong id="payment-status-text">${escapeHtml(json.data.payment_status_text || "待付款")}</strong></p>
-              <p><span>付款方式</span><strong id="payment-provider-text">${escapeHtml(json.data.payment_provider_text || "尚未选择")}</strong></p>
-            </div>
-            <p class="muted-text">后续可凭订单号和查询码查看处理进度、付款状态和时间线。</p>
-          </div>
-          ${renderPaymentPanel(json.data)}
-        `;
-        bindPaymentMethodToggle();
-        bindPaymentSubmit(json.data);
+        renderSnapshot(json.data, json.data.lookup_code);
+        startSnapshotPolling(json.data, json.data.lookup_code);
       });
-    </script>
-  </body>
+    </script>  </body>
 </html>
+

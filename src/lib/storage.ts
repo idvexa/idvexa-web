@@ -107,23 +107,27 @@ export async function createOrder(
   const automationEligible = isAutomationEligibleService(payload.service_type);
   const phone = normalizeText(payload.phone);
   const email = normalizeText(payload.email).toLowerCase();
+  const firstName = normalizeText(payload.first_name);
+  const lastName = normalizeText(payload.last_name);
   const contactType = normalizeText(payload.contact_type) || "手机和邮箱";
   const contactValue = normalizeText(payload.contact_value) || `${phone} / ${email}`;
 
   const orderResult = await db
     .prepare(
       `insert into orders(
-        order_number,service_type,device_type,target_region,issue_type,error_message,description,
+        order_number,service_type,device_type,target_region,first_name,last_name,issue_type,error_message,description,
         contact_type,contact_value,phone,email,lookup_code_hash,status,customer_message,automation_status,current_step,
         needs_human,error_code,last_error,amount,payment_status,payment_provider,created_at,updated_at,
         completed_at,internal_notes,automation_eligible
-      ) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .bind(
       orderNumber,
       payload.service_type,
       payload.device_type,
       payload.target_region,
+      firstName,
+      lastName,
       payload.issue_type,
       payload.error_message,
       payload.description,
@@ -617,6 +621,10 @@ type AutomationJobWithOrder = AutomationJobRecord & {
   service_type: string;
   device_type: string;
   target_region: string;
+  first_name: string | null;
+  last_name: string | null;
+  phone: string | null;
+  email: string | null;
   order_status: OrderStatus;
   order_needs_human: number;
   automation_test: number;
@@ -624,6 +632,7 @@ type AutomationJobWithOrder = AutomationJobRecord & {
 
 const automationJobWithOrderSql = `
   select j.*, o.order_number, o.service_type, o.device_type, o.target_region,
+         o.first_name, o.last_name, o.phone, o.email,
          o.status as order_status, o.needs_human as order_needs_human
   from automation_jobs j
   join orders o on o.id = j.order_id
@@ -701,6 +710,13 @@ export async function getAutomationJobByOrderId(db: D1Database, orderId: number)
   return (await db.prepare("select * from automation_jobs where order_id = ?").bind(orderId).first<AutomationJobRecord>()) as
     | AutomationJobRecord
     | null;
+}
+
+export async function getAutomationJobByVerificationToken(db: D1Database, token: string): Promise<AutomationJobRecord | null> {
+  return (await db
+    .prepare("select * from automation_jobs where verification_token = ? and task_type = 'apple_account_registration'")
+    .bind(token)
+    .first<AutomationJobRecord>()) as AutomationJobRecord | null;
 }
 
 async function getAutomationJobWithOrder(db: D1Database, jobId: number): Promise<AutomationJobWithOrder | null> {
@@ -829,6 +845,10 @@ export async function claimNextAutomationJob(
     service_type: claimed.service_type,
     device_type: claimed.device_type,
     target_region: claimed.target_region,
+    first_name: claimed.first_name,
+    last_name: claimed.last_name,
+    phone: claimed.phone,
+    email: claimed.email,
     status: claimed.status,
     current_step: claimed.current_step,
     attempts: claimed.attempts,
@@ -845,7 +865,73 @@ export async function claimNextAutomationJob(
     updated_at: claimed.updated_at,
     completed_at: claimed.completed_at,
     executor_mode: claimed.executor_mode,
+    task_type: claimed.task_type,
+    verification_token: claimed.verification_token,
+    verification_requested_at: claimed.verification_requested_at,
+    verification_received_at: claimed.verification_received_at,
   };
+}
+
+export async function startAppleRegistrationTask(
+  db: D1Database,
+  orderId: number,
+): Promise<{ order_id: number; created: boolean; job: AutomationJobRecord }> {
+  const order = await getOrderById(db, orderId);
+  if (!order) throw new AutomationStateError("order_not_found", 404, "订单不存在");
+  if (order.service_type !== "海外账户注册协助") {
+    throw new AutomationStateError("unsupported_service", 409, "只有海外账户注册协助订单可以开始自动注册");
+  }
+
+  const existing = await getAutomationJobByOrderId(db, orderId);
+  if (existing) {
+    if (existing.task_type !== "apple_account_registration" || existing.executor_mode !== "test") {
+      const now = new Date().toISOString();
+      await db.batch([
+        db
+          .prepare(
+            `update automation_jobs
+             set task_type='apple_account_registration', executor_mode='test',
+                 status=case when status in ('completed','cancelled') then status else 'queued' end,
+                 current_step=case when status in ('completed','cancelled') then current_step else 'Apple 注册任务待处理' end,
+                 attempts=case when status in ('completed','cancelled') then attempts else 0 end,
+                 max_attempts=case when coalesce(max_attempts, 0) < 10 then 10 else max_attempts end,
+                 locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null,
+                 next_run_at=null, last_error=null, error_code=null, updated_at=?
+             where id=?`,
+          )
+          .bind(now, existing.id),
+        db
+          .prepare("update orders set automation_test=1, automation_eligible=1, automation_status=?, current_step=?, updated_at=? where id=?")
+          .bind(existing.status === "completed" ? "completed" : "queued", existing.status === "completed" ? "处理完成" : "Apple 注册任务待处理", now, orderId),
+        db
+          .prepare("insert into order_events(order_id,event_type,old_status,new_status,message,visibility,created_at) values(?,?,?,?,?,?,?)")
+          .bind(orderId, "apple_task_started", order.status, order.status, "管理员已启用 Apple Account 自动注册任务。", "internal", now),
+      ]);
+    }
+    return { order_id: orderId, created: false, job: requireJob(await getAutomationJobByOrderId(db, orderId)) };
+  }
+
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare(
+        `insert into automation_jobs(
+          order_id,status,current_step,attempts,max_attempts,locked_at,locked_by,last_error,
+          created_at,updated_at,executor_mode,task_type
+        ) values(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .bind(orderId, "queued", "Apple 注册任务待处理", 0, 10, null, null, null, now, now, "test", "apple_account_registration"),
+    db
+      .prepare(
+        "update orders set status=?, automation_status=?, current_step=?, automation_test=1, automation_eligible=1, needs_human=0, updated_at=? where id=?",
+      )
+      .bind("in_progress", "queued", "Apple 注册任务待处理", now, orderId),
+    db
+      .prepare("insert into order_events(order_id,event_type,old_status,new_status,message,visibility,created_at) values(?,?,?,?,?,?,?)")
+      .bind(orderId, "apple_task_started", order.status, "in_progress", "管理员已开始 Apple Account 单账号自动注册任务。", "internal", now),
+  ]);
+
+  return { order_id: orderId, created: true, job: requireJob(await getAutomationJobByOrderId(db, orderId)) };
 }
 
 export async function markOrderAutomationTest(
@@ -1061,14 +1147,23 @@ export async function transitionAutomationToWaitingCustomer(
   }
   if (!force) requireLease(await getOwnedAutomationJob(db, jobId, runnerId || "", new Date().toISOString()));
   const now = new Date().toISOString();
+  const currentStep = normalizeNotes(input.current_step) || "等待客户操作";
+  const shouldCreateVerification =
+    current.task_type === "apple_account_registration" &&
+    currentStep.includes("Apple 验证") &&
+    !current.verification_received_at;
+  const verificationToken = shouldCreateVerification ? current.verification_token || crypto.randomUUID() : current.verification_token;
+  const verificationRequestedAt = shouldCreateVerification ? current.verification_requested_at || now : current.verification_requested_at;
   const result = await db
     .prepare(
       force
-        ? "update automation_jobs set status='waiting_customer', current_step=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status not in ('completed','cancelled')"
-        : "update automation_jobs set status='waiting_customer', current_step=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
+        ? "update automation_jobs set status='waiting_customer', current_step=?, verification_token=?, verification_requested_at=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and status not in ('completed','cancelled')"
+        : "update automation_jobs set status='waiting_customer', current_step=?, verification_token=?, verification_requested_at=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null, updated_at=? where id=? and locked_by=? and status in ('claimed','running')",
     )
     .bind(
-      normalizeNotes(input.current_step) || "等待客户操作",
+      currentStep,
+      verificationToken,
+      verificationRequestedAt,
       now,
       jobId,
       ...(force ? [] : [runnerId]),
@@ -1080,7 +1175,7 @@ export async function transitionAutomationToWaitingCustomer(
   await updateOrder(db, current.order_id, {
     status: "waiting_customer",
     automation_status: "waiting_customer",
-    current_step: normalizeNotes(input.current_step) || "等待客户操作",
+    current_step: currentStep,
     customer_message: message,
     internal_notes: input.internal_message,
   });
@@ -1090,6 +1185,87 @@ export async function transitionAutomationToWaitingCustomer(
     old_status: "waiting_customer",
     new_status: "waiting_customer",
     message: input.internal_message || "自动化任务暂停，等待客户本人操作。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, jobId)), changed: true };
+}
+
+export async function submitAppleVerification(
+  db: D1Database,
+  token: string,
+): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobByVerificationToken(db, token));
+  if (current.verification_received_at && current.status !== "waiting_customer") {
+    return { job: current, changed: false };
+  }
+  if (current.status !== "waiting_customer" || !(current.current_step || "").includes("Apple 验证")) {
+    throw new AutomationStateError("verification_not_waiting", 409, "当前任务不在等待 Apple 验证状态");
+  }
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      `update automation_jobs
+       set status='queued', current_step='邮箱/短信验证已提交', verification_received_at=?,
+           next_run_at=?, locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null,
+           last_error=null, error_code=null, updated_at=?
+       where id=? and status='waiting_customer' and verification_received_at is null`,
+    )
+    .bind(now, now, now, current.id)
+    .run();
+  if (resultChanges(result) !== 1) return { job: requireJob(await getAutomationJobById(db, current.id)), changed: false };
+  await updateOrder(db, current.order_id, {
+    status: "in_progress",
+    automation_status: "queued",
+    needs_human: false,
+    current_step: "邮箱/短信验证已提交",
+    customer_message: "已收到验证信息，自动注册任务将继续处理。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "customer_verification_submitted",
+    old_status: "in_progress",
+    new_status: "in_progress",
+    message: "客户已提交 Apple 验证信息，验证码未保存。",
+    visibility: "internal",
+    created_at: now,
+  });
+  return { job: requireJob(await getAutomationJobById(db, current.id)), changed: true };
+}
+
+export async function confirmAppleTaskVpnReady(db: D1Database, jobId: number): Promise<{ job: AutomationJobRecord; changed: boolean }> {
+  const current = requireJob(await getAutomationJobById(db, jobId));
+  if (current.task_type !== "apple_account_registration") {
+    throw new AutomationStateError("not_apple_task", 409, "当前任务不是 Apple Account 自动注册任务");
+  }
+  if (current.status !== "waiting_customer" || !(current.current_step || "").includes("VPN")) {
+    throw new AutomationStateError("vpn_not_waiting", 409, "当前任务不在等待 VPN 确认状态");
+  }
+  const now = new Date().toISOString();
+  const result = await db
+    .prepare(
+      `update automation_jobs
+       set status='queued', current_step='目标地区 VPN 已确认', next_run_at=?,
+           locked_at=null, locked_by=null, lease_expires_at=null, heartbeat_at=null,
+           last_error=null, error_code=null, updated_at=?
+       where id=? and status='waiting_customer'`,
+    )
+    .bind(now, now, jobId)
+    .run();
+  if (resultChanges(result) !== 1) return { job: current, changed: false };
+  await updateOrder(db, current.order_id, {
+    status: "in_progress",
+    automation_status: "queued",
+    needs_human: false,
+    current_step: "目标地区 VPN 已确认",
+    customer_message: "目标地区网络环境已确认，自动注册任务将继续处理。",
+  });
+  await appendOrderEvent(db, {
+    order_id: current.order_id,
+    event_type: "apple_vpn_confirmed",
+    old_status: "in_progress",
+    new_status: "in_progress",
+    message: "管理员已确认目标地区 VPN，Apple Account 任务重新入队。",
     visibility: "internal",
     created_at: now,
   });

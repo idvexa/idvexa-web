@@ -17,12 +17,16 @@ import {
   heartbeatAutomationJob,
   listAdminOrders,
   listAdminNotifications,
+  confirmAppleTaskVpnReady,
+  getAutomationJobByVerificationToken,
   markOrderAutomationTest,
   setOrderArchived,
   failAutomationJob,
   requeueAutomationJob,
   reportAutomationProgress,
   resumeAutomationJob,
+  startAppleRegistrationTask,
+  submitAppleVerification,
   transitionAutomationToNeedsHuman,
   transitionAutomationToWaitingCustomer,
   updateOrder,
@@ -82,6 +86,7 @@ interface ApiError {
 }
 
 const sensitiveInput = /密码|账号密码|2fa|two-factor|恢复密钥|银行卡|身份证/i;
+const englishNamePattern = /^[A-Za-z][A-Za-z' -]{0,48}$/;
 const phonePattern = /^\+?[0-9\s()\-]{6,24}$/;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
@@ -93,6 +98,8 @@ const fieldLengthLimits: Partial<Record<keyof CreateOrderInput, number>> = {
   service_type: 60,
   device_type: 80,
   target_region: 40,
+  first_name: 60,
+  last_name: 60,
   issue_type: 120,
   error_message: 300,
   description: 1200,
@@ -102,6 +109,16 @@ const fieldLengthLimits: Partial<Record<keyof CreateOrderInput, number>> = {
 
 function text(value: unknown): string {
   return String(value ?? "").trim();
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char] || char));
 }
 
 function fail(c: any, status: number, code: string, message: string, details?: string) {
@@ -620,11 +637,150 @@ function progressTextFromOrder(order: { status: OrderStatus; customer_message: s
   return custom || getOrderProgressLabel(order.status);
 }
 
+function publicProgressStep(step: unknown): string {
+  const value = text(step).trim();
+  if (!value) return "正在为您处理。";
+  if (value.includes("注册任务待处理") || value.includes("测试任务待处理")) return "已进入办理队列，正在准备注册。";
+  if (value.includes("邮箱/短信验证已提交")) return "已收到验证信息，正在继续办理。";
+  if (value.includes("等待客户完成 Apple 验证")) return "正在等待您完成 Apple 验证。";
+  if (value.includes("等待目标地区 VPN 确认")) return "已选择目标地区，正在等待网络环境确认。";
+  if (value.includes("目标地区 VPN 已确认")) return "网络环境已确认，正在继续办理。";
+  if (value.includes("任务已领取")) return "正在启动办理流程。";
+  if (value.includes("处理完成") || value.toLowerCase() === "completed") return "办理完成。";
+  if (/executor|automation|needs_human|dry run|test mode|locked_by|captcha|required/i.test(value)) return "正在为您处理。";
+  return value;
+}
+
+function customerFeedbackForOrder(order: any, automationJob?: any | null) {
+  const paymentStatus = order.payment_status || "unpaid";
+  const orderStatus = order.status || "pending";
+  const jobStatus = automationJob?.status || "";
+  const updatedAt = automationJob?.updated_at || order.updated_at || order.created_at || null;
+  const verificationUrl =
+    automationJob?.verification_url || (automationJob?.verification_token ? `/verify/${automationJob.verification_token}` : null);
+
+  if (orderStatus === "cancelled") {
+    return {
+      title: "订单已取消",
+      message: "这笔订单已取消，如需继续办理请重新提交。",
+      progress: "订单已取消。",
+      updated_at: updatedAt,
+      poll: false,
+      poll_interval_ms: 0,
+    };
+  }
+  if (paymentStatus === "refunded") {
+    return {
+      title: "已退款",
+      message: "这笔订单已完成退款处理。",
+      progress: "退款已处理。",
+      updated_at: updatedAt,
+      poll: false,
+      poll_interval_ms: 0,
+    };
+  }
+  if (orderStatus === "completed" || jobStatus === "completed") {
+    return {
+      title: "办理完成",
+      message: "您的订单已办理完成，请按页面提示核对结果。",
+      progress: "办理完成。",
+      updated_at: updatedAt,
+      poll: false,
+      poll_interval_ms: 0,
+    };
+  }
+  if (paymentStatus === "unpaid") {
+    return {
+      title: "等待付款",
+      message: "请完成付款后点击“我已付款”，我们会尽快确认。",
+      progress: "等待您完成付款。",
+      updated_at: updatedAt,
+      poll: true,
+      poll_interval_ms: 5000,
+    };
+  }
+  if (paymentStatus === "pending_confirmation") {
+    return {
+      title: "付款待确认",
+      message: "已收到您的付款提交，工作人员确认后会继续处理。",
+      progress: "等待工作人员确认付款。",
+      updated_at: updatedAt,
+      poll: true,
+      poll_interval_ms: 5000,
+    };
+  }
+  if (jobStatus === "waiting_customer") {
+    const step = text(automationJob?.current_step);
+    if (step.includes("验证") && verificationUrl) {
+      return {
+        title: "需要您完成验证",
+        message: "办理过程中需要您完成一次验证，请点击下方入口提交收到的验证信息。",
+        progress: "等待您完成验证后继续办理。",
+        updated_at: updatedAt,
+        poll: true,
+        poll_interval_ms: 5000,
+        action: {
+          label: "打开验证入口",
+          url: verificationUrl,
+        },
+      };
+    }
+    return {
+      title: "等待确认后继续",
+      message: "当前步骤需要确认后继续，我们会按流程推进。",
+      progress: publicProgressStep(step),
+      updated_at: updatedAt,
+      poll: true,
+      poll_interval_ms: 5000,
+    };
+  }
+  if (jobStatus === "needs_human" || jobStatus === "failed" || orderStatus === "needs_human") {
+    return {
+      title: "需要人工处理",
+      message: "订单办理中遇到需要人工确认的情况，工作人员会继续跟进。",
+      progress: "工作人员正在处理，请留意后续进度。",
+      updated_at: updatedAt,
+      poll: true,
+      poll_interval_ms: 5000,
+    };
+  }
+  if (jobStatus === "queued") {
+    return {
+      title: "付款已确认，正在为您处理",
+      message: "付款已确认，订单已进入办理队列。",
+      progress: publicProgressStep(automationJob?.current_step || "Apple 注册任务待处理"),
+      updated_at: updatedAt,
+      poll: true,
+      poll_interval_ms: 5000,
+    };
+  }
+  if (jobStatus === "in_progress" || orderStatus === "in_progress" || paymentStatus === "paid") {
+    return {
+      title: "付款已确认，正在为您处理",
+      message: "付款已确认，工作人员和系统正在继续办理。",
+      progress: publicProgressStep(automationJob?.current_step || order.current_step),
+      updated_at: updatedAt,
+      poll: true,
+      poll_interval_ms: 5000,
+    };
+  }
+  return {
+    title: "正在为您处理",
+    message: "订单已收到，我们会按流程继续处理。",
+    progress: progressTextFromOrder(order),
+    updated_at: updatedAt,
+    poll: true,
+    poll_interval_ms: 5000,
+  };
+}
+
 function validateOrder(payload: Partial<CreateOrderInput>): string[] {
   const required: Array<keyof CreateOrderInput> = [
     "service_type",
     "device_type",
     "target_region",
+    "first_name",
+    "last_name",
     "phone",
     "email",
   ];
@@ -647,10 +803,12 @@ function validateOrder(payload: Partial<CreateOrderInput>): string[] {
     if (text(payload[key]).length > max) errors.push(`${key} 长度过长`);
   }
 
+  if (text(payload.first_name) && !englishNamePattern.test(text(payload.first_name))) errors.push("英文 First Name 格式不正确");
+  if (text(payload.last_name) && !englishNamePattern.test(text(payload.last_name))) errors.push("英文 Last Name 格式不正确");
   if (text(payload.phone) && !phonePattern.test(text(payload.phone))) errors.push("手机号格式不正确");
   if (text(payload.email) && !emailPattern.test(text(payload.email))) errors.push("邮箱格式不正确");
 
-  const sensitiveText = `${text(payload.service_type)} ${text(payload.device_type)} ${text(payload.target_region)} ${text(payload.error_message)} ${text(payload.description)} ${text(payload.issue_type)}`;
+  const sensitiveText = `${text(payload.service_type)} ${text(payload.device_type)} ${text(payload.target_region)} ${text(payload.first_name)} ${text(payload.last_name)} ${text(payload.error_message)} ${text(payload.description)} ${text(payload.issue_type)}`;
   if (sensitiveInput.test(sensitiveText)) {
     errors.push("请勿提交密码、恢复密钥、银行卡或身份证相关敏感信息");
   }
@@ -719,10 +877,48 @@ function constantTimeEquals(left: string, right: string): boolean {
 
 function automationJobView(job: any) {
   if (!job) return null;
+  const { verification_token: verificationToken, ...safeJob } = job;
   return {
-    ...job,
+    ...safeJob,
     status_text: getAutomationStatusLabel(job.status),
+    verification_url: verificationToken ? `/verify/${verificationToken}` : null,
   };
+}
+
+function renderVerificationPage(input: { order_number?: string | null; status?: string | null; message?: string; error?: boolean }) {
+  const title = input.error ? "验证暂不可用" : "客户验证中心";
+  const message = input.message || "请输入 Apple 发送到邮箱或手机的验证码。验证码只用于继续当前任务，不会保存。";
+  return new Response(
+    `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)} - IDVexa</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="page-wrap">
+    <section class="panel">
+      <span class="eyebrow">APPLE ACCOUNT</span>
+      <h1>${escapeHtml(title)}</h1>
+      ${input.order_number ? `<p><strong>订单号：</strong>${escapeHtml(input.order_number)}</p>` : ""}
+      <p>${escapeHtml(message)}</p>
+      ${input.error ? "" : `
+        <form method="post" class="order-form">
+          <label>验证码
+            <input name="verification_code" inputmode="numeric" autocomplete="one-time-code" required />
+          </label>
+          <p class="muted">遇到 CAPTCHA、Apple 风控或不确定内容时，请停止并联系人工处理。</p>
+          <button class="btn" type="submit">提交并继续任务</button>
+        </form>
+      `}
+    </section>
+  </main>
+</body>
+</html>`,
+    { headers: { "content-type": "text/html; charset=utf-8" }, status: input.error ? 404 : 200 },
+  );
 }
 
 function automationErrorResponse(c: any, error: unknown) {
@@ -735,6 +931,50 @@ app.get("/order", (c) => renderAsset(c, "/order.html"));
 app.get("/privacy", (c) => renderAsset(c, "/privacy.html"));
 app.get("/terms", (c) => renderAsset(c, "/terms.html"));
 app.get("/healthz", async (c) => ok(c, await checkSystemStatus(c)));
+app.get("/verify/:token", async (c) => {
+  const token = text(c.req.param("token"));
+  if (!token || token.length > 80) return renderVerificationPage({ error: true, message: "验证链接格式不正确。" });
+  const job = await getAutomationJobByVerificationToken(c.env.DB, token);
+  if (!job) return renderVerificationPage({ error: true, message: "验证链接不存在或已失效。" });
+  const order = await getOrderById(c.env.DB, job.order_id);
+  return renderVerificationPage({ order_number: order?.order_number || "", status: job.status });
+});
+app.post("/verify/:token", async (c) => {
+  const token = text(c.req.param("token"));
+  if (!token || token.length > 80) return renderVerificationPage({ error: true, message: "验证链接格式不正确。" });
+  const contentType = text(c.req.header("content-type"));
+  let verificationCode = "";
+  if (contentType.includes("application/json")) {
+    const json = await readJsonBody(c);
+    if (!json.ok) return json.response;
+    verificationCode = text(json.value.verification_code);
+  } else {
+    const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+    verificationCode = text(form.verification_code);
+  }
+  if (!verificationCode) {
+    return new Response(renderVerificationPage({ error: false, message: "请输入验证码后再提交。" }).body, {
+      status: 400,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  }
+  try {
+    const result = await submitAppleVerification(c.env.DB, token);
+    const order = await getOrderById(c.env.DB, result.job.order_id);
+    return renderVerificationPage({
+      order_number: order?.order_number || "",
+      message: result.changed ? "已收到验证信息，任务会自动继续。" : "验证信息此前已收到，请勿重复提交。",
+    });
+  } catch (error) {
+    if (error instanceof AutomationStateError) {
+      return new Response(
+        `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="stylesheet" href="/style.css" /><title>验证暂不可用</title></head><body><main class="page-wrap"><section class="panel"><h1>验证暂不可用</h1><p>${escapeHtml(error.message)}</p></section></main></body></html>`,
+        { status: error.status, headers: { "content-type": "text/html; charset=utf-8" } },
+      );
+    }
+    throw error;
+  }
+});
 app.get("/admin/login", (c) => renderAsset(c, "/admin_login.html"));
 app.get("/admin", async (c) => {
   if (!(await checkAdminSession(c))) return c.redirect("/admin/login");
@@ -793,6 +1033,8 @@ app.post("/api/orders", async (c) => {
       service_type: serviceType,
       device_type: text(body.device_type),
       target_region: text(body.target_region),
+      first_name: text(body.first_name),
+      last_name: text(body.last_name),
       issue_type: "账户注册协助",
       error_message: "无",
       description: "用户通过精简表单提交海外账户注册协助需求。",
@@ -838,6 +1080,8 @@ app.post("/api/orders", async (c) => {
       target_region: input.target_region,
       target_region_display: getTargetRegionDisplayName(input.target_region),
       device_type: input.device_type,
+      first_name: input.first_name,
+      last_name: input.last_name,
       price_cny: SERVICE_PRICE_CNY,
       currency: "CNY",
       status: "pending",
@@ -846,6 +1090,14 @@ app.post("/api/orders", async (c) => {
     payment_status_text: paymentStatusText("unpaid"),
     payment_provider: null,
     payment_provider_text: null,
+    customer_feedback: customerFeedbackForOrder({
+      status: "pending",
+      payment_status: "unpaid",
+      customer_message: null,
+      current_step: null,
+      created_at,
+      updated_at: created_at,
+    }),
     ...paymentConfig(c),
     });
   } catch (error) {
@@ -867,6 +1119,7 @@ app.get("/api/orders/lookup", async (c) => {
   if (!order) return fail(c, 404, "not_found", "订单号或查询码错误");
 
   const timeline = await getOrderTimeline(c.env.DB, order.id, "customer");
+  const automationJob = await getAutomationJobByOrderId(c.env.DB, order.id);
   return ok(c, {
     order_number: order.order_number,
     service_type: order.service_type,
@@ -886,6 +1139,7 @@ app.get("/api/orders/lookup", async (c) => {
     updated_at: order.updated_at,
     progress: progressTextFromOrder(order),
     processing_note: progressTextFromOrder(order),
+    customer_feedback: customerFeedbackForOrder(order, automationJob),
     timeline: timeline.map((entry) => ({
       step: entry.message,
       at: entry.created_at,
@@ -938,6 +1192,7 @@ app.post("/api/orders/payment-submitted", async (c) => {
     payment_status_text: paymentStatusText(updated.payment_status),
     payment_provider: updated.payment_provider || null,
     payment_provider_text: paymentProviderText(updated.payment_provider),
+    customer_feedback: customerFeedbackForOrder(updated),
     updated_at: updated.updated_at,
   });
 });
@@ -1216,15 +1471,27 @@ app.patch("/api/admin/orders/:id", async (c) => {
   if (!Object.keys(payload).length) return fail(c, 400, "bad_request", "请填写至少一个可修改字段");
 
   const updated = await updateOrder(c.env.DB, id, payload);
+  let finalOrder = updated;
+  let appleTask: { created: boolean; job: ReturnType<typeof automationJobView> } | null = null;
+  if (payload.payment_status === "paid" && order.service_type === "海外账户注册协助") {
+    try {
+      const result = await startAppleRegistrationTask(c.env.DB, id);
+      appleTask = { created: result.created, job: automationJobView(result.job) };
+      finalOrder = (await getOrderById(c.env.DB, id)) || updated;
+    } catch (error) {
+      return automationErrorResponse(c, error);
+    }
+  }
   return ok(c, {
     id,
-    status: updated.status,
-    status_text: statusText(updated.status),
-    payment_status: updated.payment_status || "unpaid",
-    payment_status_text: paymentStatusText(updated.payment_status),
-    payment_provider: updated.payment_provider || null,
-    payment_provider_text: paymentProviderText(updated.payment_provider),
-    updated_at: updated.updated_at,
+    status: finalOrder.status,
+    status_text: statusText(finalOrder.status),
+    payment_status: finalOrder.payment_status || "unpaid",
+    payment_status_text: paymentStatusText(finalOrder.payment_status),
+    payment_provider: finalOrder.payment_provider || null,
+    payment_provider_text: paymentProviderText(finalOrder.payment_provider),
+    updated_at: finalOrder.updated_at,
+    apple_task: appleTask,
   });
 });
 
@@ -1243,6 +1510,18 @@ app.post("/api/admin/orders/:id/automation-test", async (c) => {
   }
   try {
     return ok(c, await markOrderAutomationTest(c.env.DB, id, enabled));
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/admin/orders/:id/apple-task/start", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "订单ID非法");
+  if (c.env.AUTOMATION_DRY_RUN === "false") return fail(c, 409, "dry_run_required", "当前只允许在 Dry Run 下启动 Apple 自动注册任务");
+  try {
+    const result = await startAppleRegistrationTask(c.env.DB, id);
+    return ok(c, { created: result.created, job: automationJobView(result.job) });
   } catch (error) {
     return automationErrorResponse(c, error);
   }
@@ -1268,6 +1547,17 @@ app.post("/api/admin/automation/jobs/:id/resume", async (c) => {
   if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
   try {
     const result = await resumeAutomationJob(c.env.DB, id);
+    return ok(c, { job: automationJobView(result.job), changed: result.changed });
+  } catch (error) {
+    return automationErrorResponse(c, error);
+  }
+});
+
+app.post("/api/admin/automation/jobs/:id/vpn-ready", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id)) return fail(c, 400, "bad_request", "任务ID非法");
+  try {
+    const result = await confirmAppleTaskVpnReady(c.env.DB, id);
     return ok(c, { job: automationJobView(result.job), changed: result.changed });
   } catch (error) {
     return automationErrorResponse(c, error);

@@ -161,6 +161,8 @@ export interface CreateOrderInput {
   service_type: ServiceType;
   device_type: string;
   target_region: string;
+  first_name: string;
+  last_name: string;
   issue_type: string;
   error_message: string;
   description: string;
@@ -176,6 +178,8 @@ export interface OrderRecord {
   service_type: string;
   device_type: string;
   target_region: string;
+  first_name: string | null;
+  last_name: string | null;
   issue_type: string;
   error_message: string;
   description: string;
@@ -233,4 +237,16 @@ export interface AutomationJobRecord {
   updated_at: string;
   completed_at: string | null;
   executor_mode: "test" | "production" | string;
+  task_type: string | null;
+  verification_token: string | null;
+  verification_requested_at: string | null;
+  verification_received_at: string | null;
+  order_number?: string;
+  service_type?: string;
+  device_type?: string;
+  target_region?: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  phone?: string | null;
+  email?: string | null;
 }
